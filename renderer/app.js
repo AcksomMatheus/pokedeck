@@ -429,6 +429,7 @@ function renderUpd() {
   const mostrar = (upd.fase === 'pronta' || upd.fase === 'disponivel') && updDepois !== upd.versao;
   box.hidden = !mostrar;
   document.body.classList.toggle('com-upd', mostrar);
+  requestAnimationFrame(() => { if (page === 'jogo') renderGrade(); syncView(); }); // a faixa empurra a tela: reposiciona as contas
   if (mostrar) {
     box.innerHTML = upd.fase === 'pronta'
       ? `<span>🎉 <b>PokeDeck ${esc(upd.versao)}</b> está pronto. Ao atualizar, o app fecha e abre de novo já na versão nova (as contas continuam logadas).</span><button class="btn" id="upd-ok">Atualizar agora</button><button class="btn ghost" id="upd-depois">Depois</button>`

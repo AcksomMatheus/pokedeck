@@ -180,3 +180,4 @@ input:focus, select:focus { border-color: var(--accent); }
 .upd span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .upd .btn { padding: 5px 12px; }
 body.com-upd #pages { top: 44px; }
+.upd[hidden] { display: none; }
