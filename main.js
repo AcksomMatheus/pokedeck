@@ -224,7 +224,7 @@ function send(ch, payload) { if (win && !win.isDestroyed()) win.webContents.send
 const account = (id) => config.accounts.find((a) => a.id === id);
 function snapshot() {
   return {
-    accounts: config.accounts.map((a) => ({ ...a, leitura: leituras.get(a.id) || null, logadoDesde: logadoDesde.get(a.id) || null, memMb: memoria.get(a.id) || null, shinys: shinysDaConta(a.id) })),
+    accounts: config.accounts.map((a) => ({ ...a, leitura: leituras.get(a.id) || null, logadoDesde: logadoDesde.get(a.id) || null, memMb: memoria.get(a.id) || null, shinys: shinysDaConta(a.id), carregando: recarregando.has(a.id) })),
     selected: config.selected, max: MAX_ACCOUNTS, principal: config.principal,
     bandeja: config.bandeja, iniciarComPC: config.iniciarComPC, avisos: config.avisos,
     grade: config.grade, zoomGrade: config.zoomGrade, gradeModo: config.gradeModo, destaque: destaqueId(), vigia: config.vigia, economia: config.economia,
@@ -259,12 +259,24 @@ function createWindow() {
   for (const a of config.accounts) openAccount(a);
 }
 
+// ⟳ Recarregar: a conta volta pra página do jogo (o login fica salvo). Enquanto carrega, o cabeçalho mostra
+// "Recarregando...". A 🔋 e o resto da economia voltam sozinhos quando a página termina de carregar (did-finish-load).
+const recarregando = new Map(); // id -> quando começou
+function recarregar(id) {
+  const v = views.get(id);
+  if (!v || v.webContents.isDestroyed()) return;
+  const t = Date.now(); recarregando.set(id, t); pushState();
+  v.webContents.loadURL(GAME).catch(() => {});
+  setTimeout(() => { if (recarregando.get(id) === t && recarregando.delete(id)) pushState(); }, 60000); // se a página nunca terminar
+}
+function recarregarTodas() { for (const a of config.accounts) recarregar(a.id); }
 function createTray() {
   const img = fs.existsSync(ICON) ? nativeImage.createFromPath(ICON).resize({ width: 16, height: 16 }) : nativeImage.createEmpty();
   tray = new Tray(img);
   tray.setToolTip('PokeDeck');
   const menu = () => Menu.buildFromTemplate([
     { label: 'Abrir o PokeDeck', click: showWin },
+    { label: '⟳ Recarregar todas as contas', click: recarregarTodas },
     { type: 'separator' },
     ...config.accounts.map((a) => { const l = leituras.get(a.id); return { label: `${a.name}: ${l && l.eta ? '⏱ ' + l.eta : l && l.logado ? 'caçando' : 'sem leitura'}`, enabled: false }; }),
     { type: 'separator' },
@@ -342,6 +354,8 @@ function openAccount(a) {
   });
   wc.on('did-start-loading', () => { carregouEm.set(a.id, Date.now()); ecoCss.delete(a.id); semAnimacao.delete(a.id); }); // página nova: o CSS inserido sumiu
   wc.on('did-finish-load', () => { aplicarFundo(a.id); });
+  // o aviso fica pelo menos 4 s, pra dar tempo de ver (a página do jogo carrega rápido e depois entra sozinha)
+  wc.on('did-stop-loading', () => { const t = recarregando.get(a.id); if (t) setTimeout(() => { if (recarregando.get(a.id) === t && recarregando.delete(a.id)) pushState(); }, Math.max(0, 4000 - (Date.now() - t))); });
   wc.on('render-process-gone', () => {
     const motivo = motivoQueda.get(a.id) || 'a página da conta fechou sozinha';
     motivoQueda.delete(a.id);
@@ -354,7 +368,7 @@ function openAccount(a) {
   wc.on('responsive', () => travadaDesde.delete(a.id));
   wc.on('before-input-event', (e, input) => {
     if (input.type !== 'keyDown') return;
-    if (input.key === 'F5' || (input.control && input.key.toLowerCase() === 'r')) { e.preventDefault(); wc.reload(); }
+    if (input.key === 'F5' || (input.control && input.key.toLowerCase() === 'r')) { e.preventDefault(); recarregar(a.id); }
   });
   wc.loadURL(GAME);
   layout();
@@ -671,7 +685,8 @@ function setupIpc() {
   ipcMain.handle('deck:eco', (_e, id, on) => { const a = account(id); if (a) { a.eco = !!on; saveConfig(); aplicarFundo(id); } return snapshot(); });
   ipcMain.handle('deck:mute', (_e, id, muted) => { const a = account(id); if (a) { a.muted = !!muted; saveConfig(); aplicarFundo(id); } return snapshot(); });
   ipcMain.handle('deck:zoom', (_e, id, z) => { const a = account(id); if (a) { a.zoom = Math.max(0.5, Math.min(1.5, Number(z) || 1)); saveConfig(); aplicarFundo(id); } return snapshot(); });
-  ipcMain.handle('deck:reload', (_e, id) => { const v = views.get(id); if (v) v.webContents.loadURL(GAME); return snapshot(); });
+  ipcMain.handle('deck:reload', (_e, id) => { recarregar(id); return snapshot(); });
+  ipcMain.handle('deck:reload:todas', () => { recarregarTodas(); return snapshot(); });
   ipcMain.handle('deck:move', (_e, id, dir) => {
     const i = config.accounts.findIndex((a) => a.id === id), j = i + (dir < 0 ? -1 : 1);
     if (i >= 0 && j >= 0 && j < config.accounts.length) { [config.accounts[i], config.accounts[j]] = [config.accounts[j], config.accounts[i]]; fixarPrincipal(); saveConfig(); }

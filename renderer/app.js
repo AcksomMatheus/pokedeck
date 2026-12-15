@@ -77,7 +77,8 @@ function renderGrade() {
     return `<div class="cel${emDestaque() && !grande ? ' pequena' : ''}" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px">
       <div class="cel-cab"><i class="dot ${cls === 'ok' ? 'ok' : cls === 'bad' ? 'bad' : ''}"></i>${state.principal === a.id ? '<span class="estrela on">★</span>' : ''}
         <b>${esc(a.name)}</b><span class="dim">${l.nivel ? `Nv ${esc(l.nivel)}` : ''}${l.local ? ` · ${esc(l.local)}` : ''}</span>
-        <span class="t-eta">${l.eta ? `⏱${l.etaAprox ? '~' : ''}${esc(l.eta)}` : ''}</span>
+        <span class="t-eta">${a.carregando ? '<span class="recarregando">⟳ Recarregando...</span>' : l.eta ? `⏱${l.etaAprox ? '~' : ''}${esc(l.eta)}` : ''}</span>
+        <button class="icon-btn mini" data-reload="${esc(a.id)}" title="Recarregar a página desta conta (o login continua salvo). F5 ou Ctrl+R também recarregam a conta clicada.">⟳</button>
         <button class="icon-btn mini${a.eco ? ' on' : ''}" data-eco="${esc(a.id)}" title="${a.eco ? 'Desligar a Economia de energia' : 'Economia de energia: só Equipe, Esta Sessão e a caçada'}">🔋</button>
         <button class="icon-btn mini" data-mute="${esc(a.id)}" title="${a.muted ? 'Ligar o som' : 'Tirar o som'}">${a.muted ? '🔇' : '🔊'}</button>
         ${emDestaque() && !grande ? `<button class="icon-btn mini" data-grande="${esc(a.id)}" title="Pôr esta conta no lugar grande">⇱</button>` : ''}<button class="icon-btn mini" data-so="${esc(a.id)}" title="Ver só esta conta">⤢</button></div>
@@ -85,6 +86,7 @@ function renderGrade() {
   }).join('');
   area.querySelectorAll('[data-so]').forEach((b) => b.addEventListener('click', async () => { await window.deck.invoke('deck:select', b.dataset.so); act('deck:settings', { grade: false }); }));
   area.querySelectorAll('[data-grande]').forEach((b) => b.addEventListener('click', () => act('deck:destaque', b.dataset.grande)));
+  area.querySelectorAll('[data-reload]').forEach((b) => b.addEventListener('click', () => act('deck:reload', b.dataset.reload)));
   area.querySelectorAll('[data-eco]').forEach((b) => b.addEventListener('click', () => { const a = state.accounts.find((x) => x.id === b.dataset.eco); if (a) act('deck:eco', a.id, !a.eco); }));
   area.querySelectorAll('[data-mute]').forEach((b) => b.addEventListener('click', () => { const a = state.accounts.find((x) => x.id === b.dataset.mute); if (a) act('deck:mute', a.id, !a.muted); }));
 }
@@ -177,7 +179,9 @@ function renderTabs() {
   const modo = !grade ? 'uma' : emDestaque() ? 'destaque' : 'igual';
   const bm = (m, txt, dica) => `<button class="tab tab-modo${modo === m ? ' on' : ''}" data-modo="${m}" title="${dica}">${txt}</button>`;
   const div = state.accounts.length > 1 ? `<span class="tabs-fill"></span><span class="modos" id="tab-grade">${bm('uma', '▢ Uma conta', 'Uma conta por vez')}${bm('igual', '▦ Dividir tela', 'Todas as contas do mesmo tamanho')}${bm('destaque', '◧ Destaque', 'A conta principal (★) grande e as outras no canto. Clique numa conta pequena para pôr ela no lugar grande.')}</span>` : '';
-  $('#tabs').innerHTML = tabs + add + div;
+  const todas = state.accounts.length > 1 ? '<button class="tab tab-modo" id="tab-reload" title="Recarregar a página de todas as contas (os logins continuam salvos)">⟳ Recarregar todas</button>' : '';
+  $('#tabs').innerHTML = tabs + add + (div ? div.replace('<span class="modos"', todas + '<span class="modos"') : '');
+  const tr = $('#tab-reload'); if (tr) tr.addEventListener('click', () => { act('deck:reload:todas'); toast('Recarregando todas as contas...'); });
   $('#tabs').querySelectorAll('.tab[data-id]').forEach((b) => {
     b.addEventListener('click', async () => { if (emDestaque()) return act('deck:destaque', b.dataset.id); if (emGrade()) { await window.deck.invoke('deck:select', b.dataset.id); act('deck:settings', { grade: false }); } else act('deck:select', b.dataset.id); });
     // Arrastar para reordenar (a principal fica sempre em primeiro).
@@ -228,14 +232,14 @@ function renderToolbar() {
     <select id="tb-zoom" title="Zoom da página">${opcoesZoom(a.zoom)}</select>
     <button class="icon-btn${a.eco ? ' on' : ''}" id="tb-eco" title="${a.eco ? 'Desligar a Economia de energia (volta o jogo inteiro)' : 'Economia de energia: mostra só Equipe, Esta Sessão e a caçada, sem o mapa, e gasta menos o PC'}">🔋</button>
     <button class="icon-btn" id="tb-mute" title="${a.muted ? 'Ligar o som' : 'Tirar o som'}">${a.muted ? '🔇' : '🔊'}</button>
-    <button class="icon-btn" id="tb-reload" title="Recarregar a conta">⟳</button>
+    <button class="btn ghost sm" id="tb-reload" title="Recarregar a página desta conta (o login continua salvo). Atalho: F5 ou Ctrl+R com a conta clicada.">${a.carregando ? '⟳ Recarregando...' : '⟳ Recarregar'}</button>
     <button class="btn ghost sm" id="tb-rename">Renomear</button>
     <button class="btn ghost sm" id="tb-remove">Remover</button>`;
   $('#tb-star').onclick = () => act('deck:principal', a.id);
   $('#tb-zoom').onchange = (e) => act('deck:zoom', a.id, Number(e.target.value));
   $('#tb-mute').onclick = () => act('deck:mute', a.id, !a.muted);
   $('#tb-eco').onclick = () => act('deck:eco', a.id, !a.eco);
-  $('#tb-reload').onclick = () => { act('deck:reload', a.id); toast('Recarregando...'); };
+  $('#tb-reload').onclick = () => act('deck:reload', a.id);
   $('#tb-remove').onclick = () => act('deck:remove', a.id);
   $('#tb-rename').onclick = () => {
     const span = $('#tb-info');
@@ -538,6 +542,7 @@ function renderVivo() {
   if (!state) return;
   if (page === 'home') renderHome();
   if (page === 'jogo') { renderTabs(); if (!$('#tb-nome')) renderToolbar(); if (emGrade()) renderGrade(); }
+  { const b = $('#tb-reload'), a = state.accounts.find((x) => x.id === state.selected); if (b && a) b.textContent = a.carregando ? '⟳ Recarregando...' : '⟳ Recarregar'; }
 }
 setInterval(renderVivo, 15000);
 setInterval(() => { if (page === 'diario') carregarDiario(); }, 60000);
