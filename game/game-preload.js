@@ -5,7 +5,7 @@
 // 3) Uma leitura a cada poucos segundos para o Início do app (nível, XP/h, local, tempo pro nível...).
 // Só lê a tela e acrescenta etiquetas. O único clique é para voltar pro jogo quando a conexão cai
 // ("Jogar grátis" → "Continuar"), e pode ser desligado em Ajustes.
-const { ipcRenderer } = require('electron');
+const { ipcRenderer, webFrame } = require('electron');
 
 (() => {
   'use strict';
@@ -352,7 +352,10 @@ const { ipcRenderer } = require('electron');
     const escala = (w, h) => Math.min(livreW / Math.max(w, 1), livreH / Math.max(h, 1));
     const sLado = escala(ladoW, ladoH), sCol = escala(colW, colH);
     const lado = sLado >= sCol;
-    const s = Math.max(0.35, Math.min(3, lado ? sLado : sCol));
+    // teto: o tamanho escolhido em Ajustes, na tela (a página pode estar com zoom, então dividimos por ele)
+    const zoom = (webFrame.getZoomFactor && webFrame.getZoomFactor()) || 1;
+    const teto = (Number(html.dataset.phxEcoMax) || 0.9) / zoom;
+    const s = Math.max(0.35, Math.min(teto, lado ? sLado : sCol));
     const bw = (lado ? ladoW : colW) * s, bh = (lado ? ladoH : colH) * s;
     const x0 = Math.round((W - bw) / 2), y0 = Math.round(topo + Math.max(0, (livreH - bh) / 2));
     const px = (n) => Math.round(n) + 'px';

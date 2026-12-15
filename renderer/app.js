@@ -476,7 +476,7 @@ window.deck.invoke('deck:update').then((u) => { upd = u; renderUpd(); });
 // ---------- Ajustes ----------
 function renderAjustes() {
   const sw = (id, on, t, d) => `<div class="item"><div class="grow"><b>${t}</b><small>${d}</small></div><label class="switch"><input type="checkbox" id="${id}"${on ? ' checked' : ''}><span></span></label></div>`;
-  const sel = (id, atual, opcoes, t, d) => `<div class="item"><div class="grow"><b>${t}</b><small>${d}</small></div><select id="${id}">${opcoes.map(([v, txt]) => `<option value="${v}"${Number(atual) === v ? ' selected' : ''}>${txt}</option>`).join('')}</select></div>`;
+  const sel = (id, atual, opcoes, t, d) => `<div class="item"><div class="grow"><b>${t}</b><small>${d}</small></div><select id="${id}">${opcoes.map(([v, txt]) => `<option value="${v}"${String(atual) === String(v) ? ' selected' : ''}>${txt}</option>`).join('')}</select></div>`;
   $('#ajustes').innerHTML = [
     sw('aj-bandeja', state.bandeja, 'Fechar vai para a bandeja', 'O X esconde a janela e as contas continuam caçando. Para sair de vez, use o ícone na bandeja.'),
     sw('aj-pc', state.iniciarComPC, 'Abrir junto com o Windows', 'Abre escondido na bandeja, já com as contas caçando.'),
@@ -491,6 +491,7 @@ function renderAjustes() {
     '<h2 class="sec">Economia</h2>',
     sw('aj-fsom', state.economia.fundoSemSom, 'Contas no fundo sem som', 'Só toca o som da conta que está na tela. As outras continuam caçando.'),
     sw('aj-ecofundo', state.economia.ecoFundo, '🔋 Economia de energia nas contas no fundo', 'As contas que não estão na tela ficam só com Equipe, Esta Sessão e a caçada, sem o mapa. A caçada continua normal. Em cada conta também dá pra ligar pelo botão 🔋.'),
+    sel('aj-ecotam', state.economia.tamanho || 'medio', [['pequeno', 'Pequeno'], ['medio', 'Médio'], ['grande', 'Grande']], '🔋 Tamanho dos painéis', 'Até que tamanho a Equipe, a Esta Sessão e a caçada crescem na conta grande ou sozinha. Nos quadros pequenos eles só ocupam o quadro.'),
     sw('aj-fanim', state.economia.fundoSemAnimacao, 'Contas no fundo sem animações', 'Desliga as animações das páginas que não estão na tela, para gastar menos o PC.'),
     sel('aj-mb', state.economia.limiteMb, [[0, 'Desligado'], [800, '800 MB'], [1000, '1 GB'], [1500, '1,5 GB'], [2000, '2 GB'], [3000, '3 GB']], 'Reabrir a conta que passar de', `A conta que usar mais memória que isso é reaberta sozinha. Agora: ${state.accounts.map((a) => `${esc(a.name)} ${a.memMb ? nf(a.memMb) + ' MB' : '—'}`).join(' · ')}.`),
     '<h2 class="sec">Outros</h2>',
@@ -512,6 +513,7 @@ function renderAjustes() {
   on('#aj-ecofundo', (v) => act('deck:settings', { economia: { ecoFundo: v } }));
   on('#aj-fanim', (v) => act('deck:settings', { economia: { fundoSemAnimacao: v } }));
   $('#aj-semxp').addEventListener('change', (e) => act('deck:settings', { vigia: { semXpMin: Number(e.target.value) }, avisos: { semXp: Number(e.target.value) > 0 } }));
+  $('#aj-ecotam').addEventListener('change', (e) => act('deck:settings', { economia: { tamanho: e.target.value } }));
   $('#aj-mb').addEventListener('change', (e) => act('deck:settings', { economia: { limiteMb: Number(e.target.value) } }));
   $('#aj-zerar').addEventListener('click', async () => {
     const b = $('#aj-zerar');

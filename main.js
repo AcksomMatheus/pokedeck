@@ -76,7 +76,7 @@ const DEFAULT_CONFIG = {
   zoomGrade: 0.67,        // zoom das contas na tela dividida
   gradeModo: 'igual',     // tela dividida: 'igual' (grade) ou 'destaque' (uma grande e as outras no canto)
   vigia: { semXpMin: 10, reabrirTravada: true, reconectar: true }, // semXpMin 0 = desligado
-  economia: { fundoSemSom: true, fundoSemAnimacao: true, limiteMb: 0, ecoFundo: false }, // ecoFundo: Economia de energia nas contas que não estão na tela // limiteMb 0 = desligado
+  economia: { fundoSemSom: true, fundoSemAnimacao: true, limiteMb: 0, ecoFundo: false, tamanho: 'medio' }, // tamanho: dos painéis da 🔋 (pequeno/medio/grande) // ecoFundo: Economia de energia nas contas que não estão na tela // limiteMb 0 = desligado
   janela: null,
 };
 let config;
@@ -396,6 +396,9 @@ const semAnimacao = new Map(); // id -> chave do CSS inserido
 // a 2 quadros por segundo. A caçada continua no servidor; ao desligar, o CSS sai e o desenho volta ao normal.
 const ECO_CSS = fs.readFileSync(path.join(__dirname, 'game', 'eco.css'), 'utf8');
 const ecoCss = new Map(); // id -> chave do CSS inserido (null enquanto insere)
+// Tamanho máximo dos painéis da 🔋 na tela (1 = o tamanho do jogo com zoom 100%). Nos quadros pequenos eles
+// ficam menores que isso (cabem no quadro); o limite só segura o quadro grande e a conta sozinha.
+const ECO_MAX = { pequeno: 0.7, medio: 0.9, grande: 1.3 };
 const ECO_JS = (on) => `(() => {
   if (!window.__phxEco) {
     const raf = window.requestAnimationFrame.bind(window), caf = window.cancelAnimationFrame.bind(window);
@@ -413,6 +416,7 @@ const ECO_JS = (on) => `(() => {
     };
   }
   window.__phxEco.on = ${on ? 'true' : 'false'};
+  document.documentElement.dataset.phxEcoMax = '${ECO_MAX[config.economia.tamanho] || ECO_MAX.medio}';
   document.documentElement.classList.toggle('phx-eco', ${on ? 'true' : 'false'});
   if (!${on ? 'true' : 'false'}) for (const k of [...document.documentElement.style]) if (k.startsWith('--eco-')) document.documentElement.style.removeProperty(k);
   const nome = document.querySelector('.header-character-name');
@@ -688,6 +692,7 @@ function setupIpc() {
       }
       if (s.economia && typeof s.economia === 'object') {
         for (const k of ['fundoSemSom', 'fundoSemAnimacao', 'ecoFundo']) if (k in s.economia) config.economia[k] = !!s.economia[k];
+        if (ECO_MAX[s.economia.tamanho]) { config.economia.tamanho = s.economia.tamanho; for (const id of ecoCss.keys()) { const v = views.get(id); if (v && !v.webContents.isDestroyed()) v.webContents.executeJavaScript(ECO_JS(true)).catch(() => {}); } }
         if ('limiteMb' in s.economia) config.economia.limiteMb = Math.max(0, Math.min(16000, s.economia.limiteMb | 0));
       }
       saveConfig();
