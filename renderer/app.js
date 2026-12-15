@@ -422,6 +422,38 @@ async function imagemWrapped(modo) {
 $('#wr-salvar').addEventListener('click', () => imagemWrapped('salvar'));
 $('#wr-copiar').addEventListener('click', () => imagemWrapped('copiar'));
 
+// ---------- Atualização ----------
+let upd = { fase: 'parado' }, updDepois = null;
+function renderUpd() {
+  const box = $('#upd');
+  const mostrar = (upd.fase === 'pronta' || upd.fase === 'disponivel') && updDepois !== upd.versao;
+  box.hidden = !mostrar;
+  document.body.classList.toggle('com-upd', mostrar);
+  if (mostrar) {
+    box.innerHTML = upd.fase === 'pronta'
+      ? `<span>🎉 <b>PokeDeck ${esc(upd.versao)}</b> está pronto. Ao atualizar, o app fecha e abre de novo já na versão nova (as contas continuam logadas).</span><button class="btn" id="upd-ok">Atualizar agora</button><button class="btn ghost" id="upd-depois">Depois</button>`
+      : `<span>🎉 Tem versão nova: <b>PokeDeck ${esc(upd.versao)}</b>. O portátil não se atualiza sozinho: baixe a versão nova (ou use o PokeDeck instalado, que se atualiza sozinho).</span><button class="btn" id="upd-ok">Baixar</button><button class="btn ghost" id="upd-depois">Depois</button>`;
+    $('#upd-ok').addEventListener('click', async () => { if (upd.fase === 'pronta') { $('#upd-ok').disabled = true; $('#upd-ok').textContent = 'Reiniciando...'; } await window.deck.invoke('deck:update:instalar'); });
+    $('#upd-depois').addEventListener('click', () => { updDepois = upd.versao; renderUpd(); if (upd.fase === 'pronta') toast('Tudo bem: a versão nova instala sozinha quando você sair do PokeDeck.'); });
+  }
+  const linha = $('#aj-upd-txt');
+  if (linha) linha.textContent = textoUpd();
+}
+function textoUpd() {
+  const v = `Versão ${upd.versaoAtual || '?'}`;
+  if (!upd.ativo) return `${v}. A atualização automática só funciona no app instalado ou no portátil, não rodando pelo código.`;
+  return {
+    procurando: `${v} · procurando versão nova...`,
+    atual: `${v} · você está na versão mais nova.`,
+    baixando: `${v} · baixando a ${upd.versao || 'nova'} (${upd.pct || 0}%)...`,
+    pronta: `${v} · a ${upd.versao} está pronta para instalar.`,
+    disponivel: `${v} · tem versão nova: ${upd.versao}.`,
+    erro: `${v} · não deu para procurar agora (${upd.erro || 'sem conexão'}).`,
+  }[upd.fase] || `${v}. Procura sozinho ao abrir e a cada 2 h.`;
+}
+window.deck.on('deck:update', (u) => { upd = u; renderUpd(); });
+window.deck.invoke('deck:update').then((u) => { upd = u; renderUpd(); });
+
 // ---------- Ajustes ----------
 function renderAjustes() {
   const sw = (id, on, t, d) => `<div class="item"><div class="grow"><b>${t}</b><small>${d}</small></div><label class="switch"><input type="checkbox" id="${id}"${on ? ' checked' : ''}><span></span></label></div>`;
@@ -444,7 +476,9 @@ function renderAjustes() {
     '<h2 class="sec">Outros</h2>',
     `<div class="item"><div class="grow"><b>Apagar todos os recordes</b><small>Não dá para desfazer. Exporte antes se quiser guardar.</small></div><button class="btn ghost sm" id="aj-zerar">Apagar</button></div>`,
     `<div class="item"><div class="grow"><b>PokeDeck ${esc(state.versao)}</b><small>Até ${state.max} contas. Os logins ficam só neste PC.</small></div></div>`,
+    `<div class="item"><div class="grow"><b>Atualização</b><small id="aj-upd-txt">${esc(textoUpd())}</small></div><button class="btn ghost sm" id="aj-upd">Procurar atualização</button></div>`,
   ].join('');
+  $('#aj-upd').addEventListener('click', async () => { const ok = await window.deck.invoke('deck:update:procurar'); if (!ok) toast('A atualização automática só funciona no app instalado ou no portátil.'); else if (upd.fase === 'pronta' || upd.fase === 'disponivel') { updDepois = null; renderUpd(); } });
   const on = (id, fn) => $(id).addEventListener('change', (e) => fn(e.target.checked));
   on('#aj-bandeja', (v) => act('deck:settings', { bandeja: v }));
   on('#aj-pc', (v) => act('deck:settings', { iniciarComPC: v }));

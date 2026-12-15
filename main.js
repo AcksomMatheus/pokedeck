@@ -667,6 +667,7 @@ app.whenReady().then(() => {
   diario = readJson('diario.json', { dias: {} });
   if (!diario.dias || typeof diario.dias !== 'object') diario = { dias: {} };
   setupIpc();
+  setupIpcAtualizacao();
   createWindow();
   try { createTray(); } catch {}
   win.on('resize', layout);
@@ -679,4 +680,65 @@ app.whenReady().then(() => {
   setInterval(() => { try { vigiarPaginas(); } catch {} }, 30000);
   setInterval(() => { try { medirMemoria(); } catch {} }, 60000);
   setTimeout(() => { try { medirMemoria(); } catch {} }, 15000);
+  iniciarAtualizacao();
 });
+
+// ---------- Atualização automática ----------
+// Procura versão nova ao abrir e a cada 2 h. No PokeDeck instalado, baixa sozinho em segundo plano e mostra
+// a faixa "Versão X pronta · Atualizar agora / Depois"; "Atualizar agora" fecha, instala e abre de novo.
+// O portátil não consegue se substituir: nele a faixa só avisa e abre a página de download.
+// Onde procurar fica em package.json › build.publish (troque owner/repo lá). Para testar sem publicar nada,
+// POKEDECK_UPDATE_URL aponta para uma pasta servida por http com o latest.yml e o instalador.
+const PORTATIL = !!process.env.PORTABLE_EXECUTABLE_FILE;
+let atualizacao = { fase: 'parado', versao: null, pct: 0, portatil: PORTATIL, erro: null, checadoEm: null, pagina: null };
+let updater = null, procurarAtualizacao = null;
+function paginaDeDownload() {
+  try {
+    const pub = [].concat(require('./package.json').build.publish || [])[0] || {};
+    if (pub.provider === 'github') return `https://github.com/${pub.owner}/${pub.repo}/releases/latest`;
+    if (pub.url) return pub.url;
+  } catch {}
+  return null;
+}
+function mudarAtualizacao(m) { atualizacao = { ...atualizacao, ...m }; send('deck:update', { ...atualizacao, versaoAtual: app.getVersion(), ativo: true }); }
+function iniciarAtualizacao() {
+  const urlTeste = process.env.POKEDECK_UPDATE_URL;
+  if (!app.isPackaged && !urlTeste) return; // rodando do código (npm start): sem atualização
+  try { ({ autoUpdater: updater } = require('electron-updater')); } catch { return; }
+  atualizacao.pagina = paginaDeDownload() || urlTeste;
+  if (urlTeste) {
+    // Fora do app instalado, o electron-updater precisa de um app-update.yml: escrevemos um apontando pro teste.
+    const yml = path.join(app.getPath('userData'), 'update-teste.yml');
+    const pub = [].concat(require('./package.json').build.publish || [])[0] || {};
+    fs.writeFileSync(yml, urlTeste === 'github' ? `provider: github\nowner: ${pub.owner}\nrepo: ${pub.repo}\nupdaterCacheDirName: pokedeck-updater-teste\n` : `provider: generic\nurl: ${urlTeste}\nupdaterCacheDirName: pokedeck-updater-teste\n`);
+    updater.forceDevUpdateConfig = true;
+    updater.updateConfigPath = yml;
+  }
+  updater.autoDownload = !PORTATIL;
+  updater.autoInstallOnAppQuit = !PORTATIL; // se você só sair pela bandeja, instala na saída
+  updater.logger = null;
+  updater.on('checking-for-update', () => mudarAtualizacao({ fase: 'procurando', erro: null }));
+  updater.on('update-not-available', () => mudarAtualizacao({ fase: 'atual', checadoEm: Date.now() }));
+  updater.on('update-available', (i) => mudarAtualizacao({ fase: PORTATIL ? 'disponivel' : 'baixando', versao: i.version, pct: 0, checadoEm: Date.now() }));
+  updater.on('download-progress', (p) => mudarAtualizacao({ fase: 'baixando', pct: Math.round(p.percent || 0) }));
+  updater.on('update-downloaded', (i) => {
+    mudarAtualizacao({ fase: 'pronta', versao: i.version, pct: 100 });
+    if (win && !win.isVisible()) notify(`PokeDeck ${i.version} pronto`, 'Abra o PokeDeck e clique em "Atualizar agora".');
+  });
+  updater.on('error', (e) => mudarAtualizacao({ fase: 'erro', erro: String((e && e.message) || e).split('\n')[0].slice(0, 160), checadoEm: Date.now() }));
+  procurarAtualizacao = () => { if (atualizacao.fase !== 'baixando' && atualizacao.fase !== 'pronta') updater.checkForUpdates().catch(() => {}); };
+  setTimeout(procurarAtualizacao, 20000);
+  setInterval(procurarAtualizacao, 2 * 60 * 60 * 1000);
+}
+function setupIpcAtualizacao() {
+  ipcMain.handle('deck:update', () => ({ ...atualizacao, versaoAtual: app.getVersion(), ativo: !!procurarAtualizacao }));
+  ipcMain.handle('deck:update:procurar', () => { if (procurarAtualizacao) procurarAtualizacao(); return !!procurarAtualizacao; });
+  ipcMain.handle('deck:update:instalar', () => {
+    if (atualizacao.fase === 'disponivel' || PORTATIL) { if (atualizacao.pagina) shell.openExternal(atualizacao.pagina); return false; }
+    if (!updater || atualizacao.fase !== 'pronta') return false;
+    quitting = true; diarioSujo = true; saveDiario();
+    for (const a of config.accounts) try { session.fromPartition(partitionOf(a.id)).cookies.flushStore(); } catch {}
+    setTimeout(() => updater.quitAndInstall(true, true), 400); // instala sem perguntar e abre de novo
+    return true;
+  });
+}

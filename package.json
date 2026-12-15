@@ -1,14 +1,14 @@
 {
   "name": "pokedeck",
   "productName": "PokeDeck",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Pokehunt num app só: suas contas, tempo pro próximo nível e recordes de XP/h por local.",
   "author": "AcksomMatheus",
   "license": "MIT",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --win",
+    "dist": "electron-builder --win --publish never",
     "dist:linux": "electron-builder --linux"
   },
   "devDependencies": {
@@ -18,9 +18,25 @@
   "build": {
     "appId": "com.acksommatheus.pokedeck",
     "productName": "PokeDeck",
-    "directories": { "output": "dist", "buildResources": "build" },
-    "files": ["main.js", "preload.js", "game/**/*", "renderer/**/*", "build/icon.png"],
-    "win": { "target": ["nsis", "portable"], "icon": "build/icon.png" },
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "game/**/*",
+      "renderer/**/*",
+      "build/icon.png",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "icon": "build/icon.png"
+    },
     "nsis": {
       "artifactName": "PokeDeck-Setup.exe",
       "oneClick": true,
@@ -30,7 +46,25 @@
       "shortcutName": "PokeDeck",
       "runAfterFinish": true
     },
-    "portable": { "artifactName": "PokeDeck-portatil-${version}.exe" },
-    "linux": { "target": ["AppImage"], "icon": "build/icon.png", "category": "Game" }
+    "portable": {
+      "artifactName": "PokeDeck-portatil-${version}.exe"
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "icon": "build/icon.png",
+      "category": "Game"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "AcksomMatheus",
+        "repo": "pokedeck"
+      }
+    ]
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }

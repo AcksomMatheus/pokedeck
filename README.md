@@ -2,6 +2,10 @@
 
 App de PC (Windows e Linux) para o **Pokehunt**: suas contas do jogo num lugar só, com o tempo pro próximo nível e os recordes de XP/h por local já embutidos.
 
+## Baixar
+
+Pegue o **PokeDeck-Setup.exe** na [última versão](https://github.com/AcksomMatheus/pokedeck/releases/latest) e instale. O PokeDeck instalado se atualiza sozinho: quando sai uma versão nova, ele baixa em segundo plano e mostra uma faixa no topo com **Atualizar agora** (fecha, instala e abre de novo, com as contas logadas). Também tem o **PokeDeck-portatil**, que roda sem instalar, mas não se atualiza sozinho: ele só avisa que saiu versão nova.
+
 ## Recursos
 
 - **Contas:** até 4 contas, cada uma com o login separado (guardado só neste PC). Todas continuam caçando mesmo quando você está vendo outra ou com o app na bandeja.
@@ -17,6 +21,7 @@ App de PC (Windows e Linux) para o **Pokehunt**: suas contas do jogo num lugar s
 - **Wrapped:** o resumo da semana ou do mês (no total ou por conta): horas, XP, níveis, shinys, local favorito, melhor recorde e o dia mais forte, num cartão que dá para salvar como PNG ou copiar e colar no Discord ou no WhatsApp.
 - **Vigia:** avisa a conta que está caçando sem ganhar XP há X min, reabre sozinho a página que travou ou fechou e volta pro jogo quando a conexão cai ("Jogar grátis" → "Continuar").
 - **Economia:** contas que não estão na tela ficam sem som e sem animações; dá para reabrir sozinha a conta que passar de X MB.
+- **Atualização automática:** procura versão nova ao abrir e a cada 2 h (Ajustes › Procurar atualização).
 - **Bandeja e abrir com o Windows:** fechar a janela esconde na bandeja; dá para abrir escondido junto com o PC.
 - **Por conta:** zoom, som ligado/desligado, recarregar e renomear.
 
