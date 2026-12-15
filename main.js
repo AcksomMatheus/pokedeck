@@ -1,0 +1,331 @@
+// PokeDeck — o Pokehunt num app só.
+// Cada conta do jogo é uma página do Pokehunt com sessão própria ("persist:ph-<id>") num WebContentsView.
+// Só a conta aberta na tela é desenhada; as outras continuam ligadas e caçando sem aparecer.
+// Dentro de cada conta roda game/game-preload.js: o tempo pro próximo nível e os recordes de XP/h
+// (a extensão que fizemos, agora embutida) e a leitura que alimenta o Início do app.
+const { app, BrowserWindow, WebContentsView, ipcMain, session, shell, Tray, Menu, Notification, nativeImage, dialog } = require('electron');
+const path = require('path');
+const fs = require('fs');
+
+// Jogo rodando mesmo com a janela minimizada ou escondida na bandeja.
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.commandLine.appendSwitch('disable-background-timer-throttling');
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion,IntensiveWakeUpThrottling');
+
+if (process.env.POKEDECK_DATA) app.setPath('userData', process.env.POKEDECK_DATA);
+if (!app.requestSingleInstanceLock()) app.quit();
+
+const GAME = process.env.POKEDECK_GAME || 'https://pokehunt.com.br/game';
+const GAME_HOST = new URL(GAME).hostname.replace(/^www\./, '');
+const MAX_ACCOUNTS = 4;
+const ICON = path.join(__dirname, 'build', 'icon.png');
+const OVERLAY_CSS = fs.readFileSync(path.join(__dirname, 'game', 'overlay.css'), 'utf8');
+const hostOf = (url) => { try { return new URL(url).hostname; } catch { return ''; } };
+const isGame = (url) => { const h = hostOf(url); return h === GAME_HOST || h.endsWith(`.${GAME_HOST}`); };
+
+// O jogo e as páginas de login que ele pode usar abrem dentro da conta; o resto vai pro navegador.
+const TRUSTED = ['challenges.cloudflare.com', 'accounts.google.com', 'accounts.youtube.com', 'discord.com', 'twitch.tv', 'id.twitch.tv', 'facebook.com', 'appleid.apple.com'];
+const GOOGLE = /(^|\.)google\.(com?\.)?[a-z]{2,3}$|(^|\.)(gstatic\.com|googleusercontent\.com)$/;
+function trusted(url) {
+  if (url === 'about:blank') return true;
+  try {
+    const { protocol, hostname } = new URL(url);
+    if (isGame(url)) return protocol === 'https:' || protocol === 'http:';
+    return protocol === 'https:' && (GOOGLE.test(hostname) || TRUSTED.some((d) => hostname === d || hostname.endsWith(`.${d}`)));
+  } catch { return false; }
+}
+// O login do Google recusa navegadores "Electron"; o resto do mundo prefere ver um Chrome comum.
+const ORIGINAL_UA = app.userAgentFallback;
+const CHROME_UA = ORIGINAL_UA.replace(/ (Electron|pokedeck|PokeDeck)\/\S+/g, '');
+
+// ---------- Dados ----------
+const dataFile = (n) => path.join(app.getPath('userData'), n);
+function readJson(n, def) { try { return { ...def, ...JSON.parse(fs.readFileSync(dataFile(n), 'utf8')) }; } catch { return { ...def }; } }
+function writeJson(n, obj) { try { fs.mkdirSync(app.getPath('userData'), { recursive: true }); fs.writeFileSync(dataFile(n), JSON.stringify(obj, null, 2)); } catch {} }
+
+const DEFAULT_CONFIG = {
+  accounts: [{ id: 'a1', name: 'Conta 1', muted: true, zoom: 1 }],
+  selected: 'a1',
+  bandeja: true,          // fechar a janela esconde na bandeja (o jogo continua)
+  iniciarComPC: false,
+  avisos: { nivel: true, recorde: true, caiu: true },
+  janela: null,
+};
+let config;
+let recordes = {};       // chave do local -> { local, xph, rotulo, minutos, pokemon, nivel, shiny, img, quando, conta }
+function saveConfig() { writeJson('pokedeck.json', config); }
+function saveRecordes() { writeJson('recordes.json', { recordes }); }
+
+// ---------- Janela ----------
+let win = null, tray = null, quitting = false;
+const views = new Map();     // id -> WebContentsView
+const leituras = new Map();  // id -> última leitura da conta
+let gameVisible = false, gameRect = null;
+
+function send(ch, payload) { if (win && !win.isDestroyed()) win.webContents.send(ch, payload); }
+const account = (id) => config.accounts.find((a) => a.id === id);
+function snapshot() {
+  return {
+    accounts: config.accounts.map((a) => ({ ...a, leitura: leituras.get(a.id) || null })),
+    selected: config.selected, max: MAX_ACCOUNTS,
+    bandeja: config.bandeja, iniciarComPC: config.iniciarComPC, avisos: config.avisos,
+    versao: app.getVersion(),
+  };
+}
+const pushState = () => send('deck:state', snapshot());
+
+function createWindow() {
+  const j = config.janela || {};
+  win = new BrowserWindow({
+    width: j.w || 1440, height: j.h || 900, x: j.x, y: j.y, minWidth: 980, minHeight: 620,
+    backgroundColor: '#090a10', title: 'PokeDeck', icon: fs.existsSync(ICON) ? ICON : undefined, autoHideMenuBar: true, show: false,
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false },
+  });
+  win.removeMenu();
+  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  win.once('ready-to-show', () => { if (j.max) win.maximize(); if (!process.argv.includes('--escondido')) win.show(); });
+  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:/.test(url)) shell.openExternal(url); return { action: 'deny' }; });
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  let t = null;
+  const guardar = () => { clearTimeout(t); t = setTimeout(() => {
+    if (!win || win.isDestroyed() || win.isMinimized()) return;
+    const b = win.getNormalBounds(); config.janela = { x: b.x, y: b.y, w: b.width, h: b.height, max: win.isMaximized() }; saveConfig();
+  }, 600); };
+  win.on('resize', guardar); win.on('move', guardar);
+  win.on('close', (e) => {
+    if (quitting || !config.bandeja) return;
+    e.preventDefault(); win.hide();
+    if (!config.avisouBandeja) { config.avisouBandeja = true; saveConfig(); notify('O PokeDeck continua na bandeja', 'Suas contas seguem caçando. Para sair de vez, use o ícone na bandeja.'); }
+  });
+  for (const a of config.accounts) openAccount(a);
+}
+
+function createTray() {
+  const img = fs.existsSync(ICON) ? nativeImage.createFromPath(ICON).resize({ width: 16, height: 16 }) : nativeImage.createEmpty();
+  tray = new Tray(img);
+  tray.setToolTip('PokeDeck');
+  const menu = () => Menu.buildFromTemplate([
+    { label: 'Abrir o PokeDeck', click: showWin },
+    { type: 'separator' },
+    ...config.accounts.map((a) => { const l = leituras.get(a.id); return { label: `${a.name}: ${l && l.eta ? '⏱ ' + l.eta : l && l.logado ? 'caçando' : 'sem leitura'}`, enabled: false }; }),
+    { type: 'separator' },
+    { label: 'Sair', click: () => { quitting = true; app.quit(); } },
+  ]);
+  tray.setContextMenu(menu());
+  tray.on('click', showWin);
+  setInterval(() => { try { tray.setContextMenu(menu()); } catch {} }, 30000);
+}
+function showWin() { if (!win) return; if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
+
+function notify(title, body) {
+  if (!Notification.isSupported()) return;
+  const n = new Notification({ title, body, icon: fs.existsSync(ICON) ? ICON : undefined, silent: false });
+  n.on('click', showWin);
+  n.show();
+}
+
+// ---------- Contas (páginas do jogo) ----------
+const partitionOf = (id) => `persist:ph-${id}`;
+const prepared = new WeakSet();
+function prepareSession(ses) {
+  if (prepared.has(ses)) return;
+  prepared.add(ses);
+  ses.setUserAgent(CHROME_UA);
+  ses.webRequest.onBeforeSendHeaders((d, cb) => {
+    const h = d.requestHeaders;
+    if (GOOGLE.test(hostOf(d.url))) h['User-Agent'] = ORIGINAL_UA;
+    cb({ requestHeaders: h });
+  });
+  ses.setPermissionRequestHandler((_wc, perm, cb) => cb(['notifications', 'clipboard-sanitized-write', 'fullscreen'].includes(perm)));
+}
+
+function openAccount(a) {
+  if (views.has(a.id)) return views.get(a.id);
+  const ses = session.fromPartition(partitionOf(a.id));
+  prepareSession(ses);
+  const v = new WebContentsView({ webPreferences: { partition: partitionOf(a.id), preload: path.join(__dirname, 'game', 'game-preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false, spellcheck: false } });
+  v.setBackgroundColor('#090a10');
+  views.set(a.id, v);
+  const wc = v.webContents;
+  wc.setAudioMuted(a.muted !== false);
+  wc.setWindowOpenHandler(({ url }) => {
+    // Pop-up de login (Google, Discord...) abre como janela da própria conta; o resto vai pro navegador.
+    if (trusted(url)) return { action: 'allow', overrideBrowserWindowOptions: { width: 520, height: 720, autoHideMenuBar: true, parent: win, webPreferences: { partition: partitionOf(a.id), contextIsolation: true, sandbox: true } } };
+    if (/^https?:/.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  wc.on('will-navigate', (e, url) => { if (!trusted(url)) { e.preventDefault(); if (/^https?:/.test(url)) shell.openExternal(url); } });
+  wc.on('dom-ready', () => { if (isGame(wc.getURL())) wc.insertCSS(OVERLAY_CSS).catch(() => {}); });
+  wc.on('did-finish-load', () => { wc.setZoomFactor(a.zoom || 1); });
+  wc.on('render-process-gone', () => { setTimeout(() => { if (!wc.isDestroyed()) wc.reload(); }, 3000); });
+  wc.on('before-input-event', (e, input) => {
+    if (input.type !== 'keyDown') return;
+    if (input.key === 'F5' || (input.control && input.key.toLowerCase() === 'r')) { e.preventDefault(); wc.reload(); }
+  });
+  wc.loadURL(GAME);
+  layout();
+  return v;
+}
+
+function closeAccount(id) {
+  const v = views.get(id);
+  if (!v) return;
+  try { if (win && win.contentView.children.includes(v)) win.contentView.removeChildView(v); } catch {}
+  try { v.webContents.close(); } catch {}
+  views.delete(id);
+  leituras.delete(id);
+}
+
+function layout() {
+  if (!win || win.isDestroyed()) return;
+  for (const [id, v] of views) {
+    const show = gameVisible && gameRect && id === config.selected;
+    const attached = win.contentView.children.includes(v);
+    if (show) { if (!attached) win.contentView.addChildView(v); v.setBounds(gameRect); }
+    else if (attached) win.contentView.removeChildView(v);
+  }
+}
+
+// ---------- Leituras e avisos ----------
+const caidaDesde = new Map();
+function onLeitura(id, l) {
+  const a = account(id);
+  if (!a || !l) return;
+  const antes = leituras.get(id);
+  l.em = Date.now();
+  leituras.set(id, l);
+  if (l.nick && a.name !== l.nick && a.autoNome !== false && /^Conta \d+$/.test(a.name)) { a.name = l.nick.slice(0, 24); saveConfig(); }
+  if (antes && l.nivel && antes.nivel && Number(l.nivel) > Number(antes.nivel) && config.avisos.nivel)
+    notify(`${a.name} subiu de nível!`, `Agora no nível ${l.nivel}.`);
+  // Caiu: a conta estava logada e parou de mostrar o jogo por 2 min seguidos.
+  if (l.logado) caidaDesde.delete(id);
+  else if (antes && antes.logado && !caidaDesde.has(id)) caidaDesde.set(id, Date.now());
+  if (caidaDesde.has(id) && Date.now() - caidaDesde.get(id) > 2 * 60 * 1000 && config.avisos.caiu) {
+    caidaDesde.set(id, Infinity);
+    notify(`${a.name} saiu do jogo`, 'A página da conta não mostra mais o jogo. Abra o PokeDeck para conferir.');
+  }
+  send('deck:leitura', { id, leitura: l });
+}
+
+function onRecorde(id, r) {
+  if (!r || !r.local || !(r.xph > 0)) return false;
+  const k = String(r.chave || r.local).slice(0, 80);
+  const atual = recordes[k];
+  if (atual && atual.xph >= r.xph) return false;
+  const a = account(id);
+  recordes[k] = {
+    local: String(r.local).slice(0, 80), xph: Math.round(r.xph), rotulo: String(r.rotulo || 'XP/h').slice(0, 30), minutos: r.minutos | 0,
+    pokemon: String(r.pokemon || '?').slice(0, 40), nivel: String(r.nivel || '').slice(0, 20), shiny: !!r.shiny,
+    img: /^(https?:|data:image\/)/.test(r.img || '') ? String(r.img).slice(0, 2000) : '', quando: Date.now(),
+    conta: a ? a.name : '',
+  };
+  saveRecordes();
+  for (const v of views.values()) if (!v.webContents.isDestroyed()) v.webContents.send('deck:recordes', recordes);
+  send('deck:recordes', recordes);
+  if (config.avisos.recorde && atual) notify(`Novo recorde em ${recordes[k].local}`, `${recordes[k].xph.toLocaleString('pt-BR')} XP/h com ${recordes[k].pokemon} (antes: ${atual.xph.toLocaleString('pt-BR')})`);
+  return true;
+}
+
+const idOfSender = (wc) => { for (const [id, v] of views) if (v.webContents === wc) return id; return null; };
+
+// ---------- IPC ----------
+function setupIpc() {
+  // Vindos das páginas do jogo
+  ipcMain.on('game:leitura', (e, l) => { const id = idOfSender(e.sender); if (id) onLeitura(id, l); });
+  ipcMain.on('game:recorde', (e, r) => { const id = idOfSender(e.sender); if (id) onRecorde(id, r); });
+  ipcMain.handle('game:recordes', () => recordes);
+
+  // Vindos da tela do app
+  ipcMain.handle('deck:state', () => snapshot());
+  ipcMain.handle('deck:recordes', () => recordes);
+  ipcMain.handle('deck:view', (_e, visible, rect) => {
+    gameVisible = !!visible;
+    if (rect && rect.width > 0 && rect.height > 0) gameRect = { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) };
+    layout();
+    return true;
+  });
+  ipcMain.handle('deck:select', (_e, id) => { if (account(id)) { config.selected = id; saveConfig(); layout(); } return snapshot(); });
+  ipcMain.handle('deck:add', () => {
+    if (config.accounts.length >= MAX_ACCOUNTS) return snapshot();
+    let n = 1; while (config.accounts.some((a) => a.id === `a${n}`)) n++;
+    const a = { id: `a${n}`, name: `Conta ${config.accounts.length + 1}`, muted: true, zoom: 1 };
+    config.accounts.push(a); config.selected = a.id; saveConfig(); openAccount(a);
+    return snapshot();
+  });
+  ipcMain.handle('deck:remove', async (_e, id) => {
+    const a = account(id);
+    if (!a) return snapshot();
+    const r = await dialog.showMessageBox(win, { type: 'warning', buttons: ['Remover', 'Cancelar'], defaultId: 1, cancelId: 1, title: 'Remover conta', message: `Remover "${a.name}" do PokeDeck?`, detail: 'O login dessa conta é apagado deste PC. A conta no jogo não muda nada.' });
+    if (r.response !== 0) return snapshot();
+    closeAccount(id);
+    config.accounts = config.accounts.filter((x) => x.id !== id);
+    if (config.selected === id) config.selected = config.accounts[0] ? config.accounts[0].id : null;
+    saveConfig();
+    try { await session.fromPartition(partitionOf(id)).clearStorageData(); } catch {}
+    layout();
+    return snapshot();
+  });
+  ipcMain.handle('deck:rename', (_e, id, name) => { const a = account(id); if (a && String(name || '').trim()) { a.name = String(name).trim().slice(0, 24); a.autoNome = false; saveConfig(); } return snapshot(); });
+  ipcMain.handle('deck:mute', (_e, id, muted) => { const a = account(id); const v = views.get(id); if (a) { a.muted = !!muted; saveConfig(); if (v) v.webContents.setAudioMuted(a.muted); } return snapshot(); });
+  ipcMain.handle('deck:zoom', (_e, id, z) => { const a = account(id); const v = views.get(id); if (a) { a.zoom = Math.max(0.5, Math.min(1.5, Number(z) || 1)); saveConfig(); if (v) v.webContents.setZoomFactor(a.zoom); } return snapshot(); });
+  ipcMain.handle('deck:reload', (_e, id) => { const v = views.get(id); if (v) v.webContents.loadURL(GAME); return snapshot(); });
+  ipcMain.handle('deck:move', (_e, id, dir) => {
+    const i = config.accounts.findIndex((a) => a.id === id), j = i + (dir < 0 ? -1 : 1);
+    if (i >= 0 && j >= 0 && j < config.accounts.length) { [config.accounts[i], config.accounts[j]] = [config.accounts[j], config.accounts[i]]; saveConfig(); }
+    return snapshot();
+  });
+  ipcMain.handle('deck:settings', (_e, s) => {
+    if (s && typeof s === 'object') {
+      if ('bandeja' in s) config.bandeja = !!s.bandeja;
+      if ('iniciarComPC' in s) { config.iniciarComPC = !!s.iniciarComPC; try { app.setLoginItemSettings({ openAtLogin: config.iniciarComPC, args: ['--escondido'] }); } catch {} }
+      if (s.avisos && typeof s.avisos === 'object') for (const k of ['nivel', 'recorde', 'caiu']) if (k in s.avisos) config.avisos[k] = !!s.avisos[k];
+      saveConfig();
+    }
+    return snapshot();
+  });
+  ipcMain.handle('deck:recorde:apagar', (_e, k) => {
+    if (k === '*') recordes = {}; else delete recordes[k];
+    saveRecordes();
+    for (const v of views.values()) if (!v.webContents.isDestroyed()) v.webContents.send('deck:recordes', recordes);
+    return recordes;
+  });
+  ipcMain.handle('deck:recorde:exportar', async () => {
+    const r = await dialog.showSaveDialog(win, { title: 'Salvar recordes', defaultPath: 'pokedeck-recordes.json', filters: [{ name: 'JSON', extensions: ['json'] }] });
+    if (r.canceled || !r.filePath) return false;
+    fs.writeFileSync(r.filePath, JSON.stringify({ recordes }, null, 2));
+    return true;
+  });
+  ipcMain.handle('deck:recorde:importar', async () => {
+    const r = await dialog.showOpenDialog(win, { title: 'Importar recordes', properties: ['openFile'], filters: [{ name: 'JSON', extensions: ['json'] }] });
+    if (r.canceled || !r.filePaths[0]) return { recordes, novos: 0 };
+    let dados = {};
+    try { const j = JSON.parse(fs.readFileSync(r.filePaths[0], 'utf8')); dados = j.recordes || j.phxRecordes || j; } catch { return { recordes, novos: 0, erro: 'Arquivo inválido.' }; }
+    let novos = 0;
+    for (const [k, v] of Object.entries(dados || {})) {
+      if (!v || !v.local || !(v.xph > 0)) continue;
+      if (!recordes[k] || recordes[k].xph < v.xph) { recordes[k] = { ...v, xph: Math.round(v.xph) }; novos++; }
+    }
+    saveRecordes();
+    for (const v of views.values()) if (!v.webContents.isDestroyed()) v.webContents.send('deck:recordes', recordes);
+    return { recordes, novos };
+  });
+  ipcMain.handle('deck:abrirJogoNoNavegador', () => shell.openExternal(GAME));
+}
+
+// ---------- Início ----------
+app.on('second-instance', showWin);
+app.on('before-quit', () => { quitting = true; });
+app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+app.whenReady().then(() => {
+  config = readJson('pokedeck.json', DEFAULT_CONFIG);
+  config.avisos = { ...DEFAULT_CONFIG.avisos, ...(config.avisos || {}) };
+  if (!Array.isArray(config.accounts) || !config.accounts.length) config.accounts = DEFAULT_CONFIG.accounts.map((a) => ({ ...a }));
+  config.accounts = config.accounts.slice(0, MAX_ACCOUNTS);
+  if (!account(config.selected)) config.selected = config.accounts[0].id;
+  recordes = readJson('recordes.json', { recordes: {} }).recordes || {};
+  setupIpc();
+  createWindow();
+  try { createTray(); } catch {}
+  win.on('resize', layout);
+});

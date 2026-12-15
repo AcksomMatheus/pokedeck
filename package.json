@@ -1,0 +1,36 @@
+{
+  "name": "pokedeck",
+  "productName": "PokeDeck",
+  "version": "0.1.0",
+  "description": "Pokehunt num app só: suas contas, tempo pro próximo nível e recordes de XP/h por local.",
+  "author": "AcksomMatheus",
+  "license": "MIT",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win",
+    "dist:linux": "electron-builder --linux"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "com.acksommatheus.pokedeck",
+    "productName": "PokeDeck",
+    "directories": { "output": "dist", "buildResources": "build" },
+    "files": ["main.js", "preload.js", "game/**/*", "renderer/**/*", "build/icon.png"],
+    "win": { "target": ["nsis", "portable"], "icon": "build/icon.png" },
+    "nsis": {
+      "artifactName": "PokeDeck-Setup.exe",
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "PokeDeck",
+      "runAfterFinish": true
+    },
+    "portable": { "artifactName": "PokeDeck-portatil.exe" },
+    "linux": { "target": ["AppImage"], "icon": "build/icon.png", "category": "Game" }
+  }
+}

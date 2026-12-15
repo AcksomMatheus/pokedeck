@@ -1,0 +1,276 @@
+// PokeDeck — roda dentro de cada conta do Pokehunt (mundo isolado, como uma extensão).
+// 1) Tempo pro próximo nível no HUD do treinador (o content.js da extensão).
+// 2) Recorde de XP/h por local com o pokémon em campo (o recordes.js da extensão); os recordes ficam
+//    no app e valem para todas as contas.
+// 3) Uma leitura a cada poucos segundos para o Início do app (nível, XP/h, local, tempo pro nível...).
+// Só lê a tela e acrescenta etiquetas: nada é clicado nem enviado ao jogo.
+const { ipcRenderer } = require('electron');
+
+(() => {
+  'use strict';
+  const host = location.hostname.replace(/^www\./, '');
+  if (!/(^|\.)pokehunt\.com\.br$/.test(host) && !/^(localhost|127\.0\.0\.1)$/.test(host)) return;
+
+  // ---------- Utilitários ----------
+  const fmtNum = (n) => Math.round(n).toLocaleString('pt-BR');
+  const isVisible = (el) => el && el.getClientRects().length > 0;
+  const chave = (nome) => (nome || '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+
+  function parseFull(text) {
+    const digits = (text || '').replace(/\D/g, '');
+    return digits ? Number(digits) : null;
+  }
+  // "850", "12,3 mil", "1,2 mi", "12.3K"
+  function parseCompact(text) {
+    const m = (text || '').replace(/ /g, ' ').match(/([\d.,]+)\s*([a-zA-Z]+)?/);
+    if (!m) return null;
+    const suffix = (m[2] || '').toLowerCase();
+    const mult = { mil: 1e3, k: 1e3, mi: 1e6, m: 1e6, mn: 1e6, bi: 1e9, b: 1e9, bn: 1e9 }[suffix];
+    if (mult) { const n = parseFloat(m[1].replace(',', '.')); return Number.isFinite(n) ? n * mult : null; }
+    const digits = m[1].replace(/\D/g, '');
+    return digits ? Number(digits) : null;
+  }
+  function fmtDuration(ms) {
+    if (!Number.isFinite(ms) || ms < 0) return '?';
+    const totalMin = Math.ceil(ms / 60000);
+    if (totalMin < 1) return '< 1 min';
+    const d = Math.floor(totalMin / 1440), h = Math.floor((totalMin % 1440) / 60), min = totalMin % 60;
+    if (d > 0) return `${d}d ${h}h`;
+    if (h > 0) return `${h}h ${String(min).padStart(2, '0')}min`;
+    return `${min} min`;
+  }
+  function fmtShort(ms) {
+    if (!Number.isFinite(ms) || ms < 0) return '?';
+    const totalMin = Math.ceil(ms / 60000);
+    if (totalMin < 1) return '<1m';
+    const d = Math.floor(totalMin / 1440), h = Math.floor((totalMin % 1440) / 60), min = totalMin % 60;
+    if (d > 0) return `${d}d${h}h`;
+    if (h > 0) return `${h}h${String(min).padStart(2, '0')}`;
+    return `${min}m`;
+  }
+  function fmtClock(ms) {
+    const at = new Date(Date.now() + ms);
+    const sameDay = at.toDateString() === new Date().toDateString();
+    const hm = at.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    return sameDay ? hm : `${at.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} ${hm}`;
+  }
+  const fmtData = (t) => new Date(t).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+
+  // ---------- Leitura da tela do jogo ----------
+  function findChip() {
+    const chips = [...document.querySelectorAll('.pm-chip-xp')];
+    return chips.find(isVisible) || chips[0] || null;
+  }
+  function lerSessao() {
+    const run = document.querySelector('.pm-run');
+    const stat = run && run.querySelector('.pm-stat.xp');
+    const valor = stat && stat.querySelector('b');
+    if (!valor || valor.querySelector('.pm-wait')) return null;
+    const xph = parseCompact(valor.textContent);
+    if (!xph) return null;
+    const minutos = parseInt((run.querySelector('.pm-run-time') || {}).textContent?.replace(/\D/g, '') || '', 10);
+    return { xph, minutos: Number.isFinite(minutos) ? minutos : null, rotulo: ((stat.querySelector('small') || {}).textContent || 'XP/h').trim() };
+  }
+  // <span> = caçando nesse local; <b> = saindo/trocando de caçada
+  function localAtual() {
+    const now = document.querySelector('.pm-now .pm-now-line');
+    if (now) {
+      const span = now.querySelector(':scope > span');
+      if (span && span.textContent.trim()) return span.textContent.trim();
+      if (now.querySelector(':scope > b')) return null;
+    }
+    const lista = document.querySelector('.poke-hunts:not([hidden])');
+    const card = lista && lista.querySelector('.ph-card.here:not(.city) .ph-pick strong');
+    return card && card.textContent.trim() ? card.textContent.trim() : null;
+  }
+  function pokemonEmCampo() {
+    const head = document.querySelector('.poke-field-head');
+    const nomeEl = head && head.querySelector('strong');
+    if (!nomeEl) return null;
+    const nome = [...nomeEl.childNodes].filter((n) => !(n.nodeType === 1 && n.classList.contains('poke-shiny'))).map((n) => n.textContent).join('').trim();
+    if (!nome) return null;
+    const art = document.querySelector('.poke-field-art');
+    return {
+      nome,
+      nivel: ((head.querySelector(':scope > span') || {}).textContent || '').trim(),
+      shiny: !!nomeEl.querySelector('.poke-shiny'),
+      img: art ? new URL(art.getAttribute('src') || '', location.href).href : '',
+    };
+  }
+  function lerTreinador(chip) {
+    const box = chip && (chip.closest('.header-character') || chip.closest('.header-character-id'));
+    const nomeEl = (box || document).querySelector('.header-character-name');
+    const nick = nomeEl ? nomeEl.textContent.trim().replace(/\s+/g, ' ') : null;
+    const txt = box ? box.textContent.replace(/\s+/g, ' ') : '';
+    const m = txt.match(/n[ií]vel\s*(\d+)/i) || txt.match(/\b(?:lv|lvl)\.?\s*(\d+)/i);
+    const retrato = box && box.querySelector('img');
+    return { nick, nivel: m ? Number(m[1]) : null, retrato: retrato ? retrato.src : '' };
+  }
+
+  // ---------- 1) Tempo pro próximo nível ----------
+  const WINDOW_MS = 15 * 60 * 1000, MIN_SPAN_MS = 60 * 1000, STORE_KEY = 'pokedeck-eta-samples';
+  let samples = (() => { try { const s = JSON.parse(sessionStorage.getItem(STORE_KEY) || '[]'); return Array.isArray(s) ? s.filter((x) => Date.now() - x.t < WINDOW_MS) : []; } catch { return []; } })();
+  let badge = null;
+  const eta = { faltam: null, medido: null, painel: null, ms: null, aprox: false };
+
+  function record(left) {
+    const now = Date.now();
+    const last = samples[samples.length - 1];
+    if (last && left > last.left) samples = []; // subiu de nível: recomeça
+    const prev = samples[samples.length - 1];
+    if (!prev || prev.left !== left || now - prev.t > 10000) samples.push({ t: now, left });
+    samples = samples.filter((s) => now - s.t < WINDOW_MS);
+    if (samples.length > 400) samples.splice(1, samples.length - 400);
+    try { sessionStorage.setItem(STORE_KEY, JSON.stringify(samples)); } catch {}
+  }
+  function measuredRate() {
+    if (samples.length < 2) return null;
+    const first = samples[0], last = samples[samples.length - 1];
+    const span = last.t - first.t, gained = first.left - last.left;
+    if (span < MIN_SPAN_MS || gained <= 0) return null;
+    return { perHour: (gained / span) * 3600000, spanMin: Math.round(span / 60000) };
+  }
+  function ensureBadge(chip) {
+    if (!badge) { badge = document.createElement('span'); badge.className = 'phx-eta'; }
+    const hostEl = chip.closest('.header-character') || chip.closest('.header-character-id');
+    const name = hostEl && hostEl.querySelector('.header-character-name');
+    if (hostEl && name && isVisible(name)) {
+      hostEl.classList.add('phx-host');
+      badge.classList.add('phx-hud');
+      if (badge.parentElement !== hostEl) hostEl.appendChild(badge);
+      const hostBox = hostEl.getBoundingClientRect(), nameBox = name.getBoundingClientRect();
+      const column = chip.closest('.header-character-id') || chip.parentElement;
+      let rightEdge = chip.getBoundingClientRect().right;
+      for (const child of column.querySelectorAll('*')) {
+        if (child === badge || badge.contains(child) || !isVisible(child)) continue;
+        rightEdge = Math.max(rightEdge, child.getBoundingClientRect().right);
+      }
+      badge.style.top = `${Math.round(nameBox.top - hostBox.top)}px`;
+      badge.style.height = `${Math.round(nameBox.height)}px`;
+      badge.style.right = `${Math.max(0, Math.round(hostBox.right - rightEdge))}px`;
+      const room = rightEdge - nameBox.left - badge.offsetWidth - 8;
+      name.style.maxWidth = room > 40 ? `${Math.floor(room)}px` : '';
+    } else {
+      badge.classList.remove('phx-hud');
+      badge.style.top = badge.style.height = badge.style.right = '';
+      if (chip.nextElementSibling !== badge) chip.insertAdjacentElement('afterend', badge);
+    }
+    return badge;
+  }
+  function tickEta() {
+    const chip = findChip();
+    if (!chip) { if (badge) badge.remove(); eta.faltam = null; return; }
+    const left = parseFull(chip.getAttribute('title'));
+    if (left === null) return;
+    record(left);
+    const sessao = lerSessao(), measured = measuredRate(), el = ensureBadge(chip);
+    eta.faltam = left; eta.medido = measured ? measured.perHour : null; eta.painel = sessao ? sessao.xph : null;
+    const lines = [`Faltam ${fmtNum(left)} XP para o próximo nível do treinador.`];
+    lines.push(measured ? `Ritmo medido: ${fmtNum(measured.perHour)} XP/h (últimos ${measured.spanMin} min).` : 'Ritmo medido: ainda medindo (precisa de ~1 min de XP entrando).');
+    if (sessao) lines.push(`Painel da sessão: ${sessao.rotulo} ${fmtNum(sessao.xph)}.`);
+    const rate = measured ? measured.perHour : sessao ? sessao.xph : null;
+    eta.aprox = !measured && !!sessao;
+    if (left === 0) { el.textContent = '⏱0m'; el.classList.remove('phx-wait'); eta.ms = 0; }
+    else if (rate) {
+      const ms = (left / rate) * 3600000;
+      eta.ms = ms;
+      el.textContent = `⏱${eta.aprox ? '~' : ''}${el.classList.contains('phx-hud') ? fmtShort(ms) : fmtDuration(ms)}`;
+      el.classList.remove('phx-wait');
+      lines.push(`Faltam ${fmtDuration(ms)}: próximo nível por volta de ${fmtClock(ms)}.`);
+      if (eta.aprox) lines.push('(~ = estimativa pelo XP/h do painel até a medição ficar pronta)');
+    } else { el.textContent = '⏱…'; el.classList.add('phx-wait'); eta.ms = null; }
+    el.title = lines.join('\n');
+  }
+
+  // ---------- 2) Recordes de XP/h por local ----------
+  const MIN_SESSION_MIN = 5;
+  let recordes = {}, carregado = false;
+  ipcRenderer.invoke('game:recordes').then((r) => { recordes = r || {}; carregado = true; }).catch(() => { carregado = true; });
+  ipcRenderer.on('deck:recordes', (_e, r) => { recordes = r || {}; });
+
+  let ultimoLocal = null, trocouEm = null;
+  function sessaoEhDoLocal(local, minutos) {
+    if (local !== ultimoLocal) { if (ultimoLocal !== null) trocouEm = Date.now(); ultimoLocal = local; }
+    if (trocouEm === null) return true;
+    return minutos <= (Date.now() - trocouEm) / 60000 + 1;
+  }
+  function registrar() {
+    const local = localAtual(), sessao = lerSessao();
+    if (!local || !sessao || sessao.minutos === null) return;
+    if (!sessaoEhDoLocal(local, sessao.minutos) || sessao.minutos < MIN_SESSION_MIN) return;
+    const k = chave(local), atual = recordes[k];
+    if (atual && atual.xph >= sessao.xph) return;
+    const poke = pokemonEmCampo();
+    const r = { chave: k, local, xph: Math.round(sessao.xph), rotulo: sessao.rotulo, minutos: sessao.minutos, pokemon: poke ? poke.nome : '?', nivel: poke ? poke.nivel : '', shiny: !!(poke && poke.shiny), img: poke ? poke.img : '', quando: Date.now() };
+    recordes[k] = r; // já vale aqui; o app confirma e manda a todas as contas
+    ipcRenderer.send('game:recorde', r);
+  }
+  const textoRecorde = (r) => `${fmtNum(r.xph)} XP/h · ${r.shiny ? '✦' : ''}${r.pokemon}${r.nivel ? ' ' + r.nivel : ''}`;
+  const dicaRecorde = (r) => [
+    `Seu recorde em ${r.local}: ${fmtNum(r.xph)} ${r.rotulo || 'XP/h'}`,
+    `Pokémon em campo: ${r.shiny ? '✦ ' : ''}${r.pokemon}${r.nivel ? ' ' + r.nivel : ''}`,
+    `Medido com ${r.minutos} min de sessão, em ${fmtData(r.quando)}${r.conta ? ` (${r.conta})` : ''}`,
+  ].join('\n');
+  const sig = (r) => `${r.xph}|${r.pokemon}|${r.nivel}`;
+  function montarSelo(r, classe) {
+    const el = document.createElement('span');
+    el.className = `phx-rec ${classe}`;
+    el.title = dicaRecorde(r);
+    if (r.img) { const img = document.createElement('img'); img.src = r.img; img.alt = ''; el.appendChild(img); }
+    const txt = document.createElement('span');
+    txt.textContent = `🏆 ${textoRecorde(r)}`;
+    el.appendChild(txt);
+    el.dataset.sig = sig(r);
+    return el;
+  }
+  function mostrarNosCartoes() {
+    for (const card of document.querySelectorAll('.poke-hunts .ph-card[data-id]:not(.city)')) {
+      const nome = (card.querySelector('.ph-pick strong') || {}).textContent;
+      const r = recordes[chave(nome)], velho = card.querySelector('.phx-rec');
+      if (!r) { if (velho) velho.remove(); continue; }
+      if (velho && velho.dataset.sig === sig(r)) continue;
+      if (velho) velho.remove();
+      const selo = montarSelo(r, 'phx-rec-card'), go = card.querySelector('.ph-go');
+      if (go) card.insertBefore(selo, go); else card.appendChild(selo);
+    }
+  }
+  function mostrarNaSessao() {
+    const run = document.querySelector('.pm-run:not([hidden])');
+    if (!run) return;
+    const local = localAtual(), r = local ? recordes[chave(local)] : null;
+    let linha = run.querySelector('.phx-rec-run');
+    if (!r) { if (linha) linha.remove(); return; }
+    if (linha && linha.dataset.sig === sig(r) && linha.parentElement === run) return;
+    if (linha) linha.remove();
+    run.appendChild(montarSelo(r, 'phx-rec-run'));
+  }
+
+  // ---------- 3) Leitura para o app ----------
+  function enviarLeitura() {
+    const chip = findChip(), tr = lerTreinador(chip), sessao = lerSessao(), poke = pokemonEmCampo(), local = localAtual();
+    ipcRenderer.send('game:leitura', {
+      logado: !!chip,
+      nick: tr.nick, nivel: tr.nivel, retrato: tr.retrato,
+      xpFaltam: eta.faltam, xphMedido: eta.medido ? Math.round(eta.medido) : null, xphPainel: sessao ? Math.round(sessao.xph) : null,
+      sessaoMin: sessao ? sessao.minutos : null, etaMs: eta.ms !== null ? Math.round(eta.ms) : null, etaAprox: eta.aprox,
+      eta: eta.ms !== null ? fmtDuration(eta.ms) : null, etaHora: eta.ms ? fmtClock(eta.ms) : null,
+      local, pokemon: poke, url: location.pathname,
+    });
+  }
+
+  // ---------- Laços ----------
+  function iniciar() {
+    let agendado = false;
+    new MutationObserver(() => {
+      if (!carregado || agendado) return;
+      agendado = true;
+      queueMicrotask(() => { agendado = false; mostrarNaSessao(); mostrarNosCartoes(); });
+    }).observe(document.documentElement, { childList: true, subtree: true });
+    setInterval(() => { try { tickEta(); } catch {} }, 1000);
+    setInterval(() => { if (!carregado) return; try { registrar(); mostrarNosCartoes(); mostrarNaSessao(); } catch {} }, 2000);
+    setInterval(() => { try { enviarLeitura(); } catch {} }, 5000);
+    setTimeout(() => { try { enviarLeitura(); } catch {} }, 1500);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciar, { once: true });
+  else iniciar();
+})();

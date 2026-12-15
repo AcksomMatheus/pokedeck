@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'">
+  <title>PokeDeck</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <nav id="rail">
+    <div class="logo" title="PokeDeck"><span class="ball"></span></div>
+    <button class="nav on" data-page="home" title="Início"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z"/></svg><span>Início</span></button>
+    <button class="nav" data-page="jogo" title="Jogar: suas contas do Pokehunt"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h6m6 0h6"/><circle cx="12" cy="12" r="3"/></svg><span>Jogar</span></button>
+    <button class="nav" data-page="recordes" title="Recordes de XP/h por local"><svg viewBox="0 0 24 24"><path d="M8 4h8v5a4 4 0 0 1-8 0zM8 6H5a3 3 0 0 0 3 4m8-4h3a3 3 0 0 1-3 4M12 13v4m-4 3h8"/></svg><span>Recordes</span></button>
+    <div class="rail-fill"></div>
+    <button class="nav" data-page="ajuda" title="Ajuda"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.6v.6M12 17h.01"/></svg><span>Ajuda</span></button>
+    <button class="nav" data-page="ajustes" title="Ajustes"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M4.9 4.9l2.1 2.1m10 10l2.1 2.1M4.9 19.1l2.1-2.1m10-10l2.1-2.1"/></svg><span>Ajustes</span></button>
+  </nav>
+
+  <main id="pages">
+    <section class="page on" id="page-home">
+      <header class="page-head">
+        <div><h1>Suas contas</h1><p class="sub">Nível, ritmo e quanto falta pro próximo nível de cada conta, ao vivo.</p></div>
+        <button class="btn" id="home-add">+ Conta</button>
+      </header>
+      <div id="home-cards" class="cards"></div>
+      <h2 class="sec">Melhores locais pelo seu recorde</h2>
+      <div id="home-top" class="card list"></div>
+    </section>
+
+    <section class="page jogo" id="page-jogo">
+      <div class="tabs" id="tabs"></div>
+      <div class="toolbar" id="toolbar"></div>
+      <div class="game-area" id="game-area"><p class="dim">Carregando o jogo...</p></div>
+    </section>
+
+    <section class="page" id="page-recordes">
+      <header class="page-head">
+        <div><h1>Recordes de XP/h</h1><p class="sub">O maior XP/h de cada local (com pelo menos 5 min de sessão) e o pokémon que estava em campo.</p></div>
+        <div class="row">
+          <input id="rec-busca" type="search" placeholder="Buscar local ou pokémon">
+          <button class="btn ghost" id="rec-imp">Importar</button>
+          <button class="btn ghost" id="rec-exp">Exportar</button>
+        </div>
+      </header>
+      <div class="card"><table class="tbl" id="rec-tbl"></table></div>
+    </section>
+
+    <section class="page" id="page-ajuda">
+      <header class="page-head"><div><h1>Ajuda</h1></div></header>
+      <div class="card prose">
+        <h3>Contas</h3>
+        <p>Cada conta tem o seu login separado, guardado só neste PC. Clique em <b>+ Conta</b> e entre no Pokehunt como faria no navegador. Todas as contas continuam caçando mesmo quando você está vendo outra ou com o app na bandeja.</p>
+        <h3>Tempo pro próximo nível</h3>
+        <p>Aparece no HUD do treinador (⏱) e no Início. Ele mede o XP que entrou nos últimos 15 min. No primeiro minuto usa o XP/h do painel da sessão e mostra um <b>~</b> na frente.</p>
+        <h3>Recordes</h3>
+        <p>Depois de 5 min caçando num local, o PokeDeck guarda o maior XP/h que você fez ali e o pokémon em campo. O recorde aparece nos cartões da lista de caçadas, no painel da sessão e na aba Recordes. Os recordes valem para todas as contas.</p>
+        <h3>Se algo parar de aparecer</h3>
+        <p>O Pokehunt muda bastante. Se o tempo ou os recordes sumirem, recarregue a conta (botão ⟳). Se continuar, o jogo mudou a tela e o PokeDeck precisa de uma atualização.</p>
+        <p class="dim">Projeto independente, sem ligação com o Pokehunt. O app só lê a tela do jogo; ele nunca clica nem joga por você.</p>
+      </div>
+    </section>
+
+    <section class="page" id="page-ajustes">
+      <header class="page-head"><div><h1>Ajustes</h1></div></header>
+      <div class="card list" id="ajustes"></div>
+    </section>
+  </main>
+
+  <div id="toasts"></div>
+  <script src="app.js"></script>
+</body>
+</html>

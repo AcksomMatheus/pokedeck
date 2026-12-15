@@ -1,0 +1,57 @@
+/* Etiqueta padrão (usada só se o HUD do jogo não for encontrado) */
+.phx-eta {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(20, 22, 34, 0.85);
+  border: 1px solid rgba(255, 196, 0, 0.55);
+  color: #ffd75e;
+  font: 600 11px/1.5 system-ui, sans-serif;
+  white-space: nowrap;
+  cursor: help;
+  vertical-align: middle;
+}
+.phx-eta.phx-wait { opacity: 0.7; }
+
+/* Dentro do HUD do treinador: mesma fonte e cor do "Nível", na linha do nome */
+.phx-host { position: relative; }
+.phx-eta.phx-hud {
+  position: absolute;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--fr-gold, #f8d030);
+  font: normal 16px/16px var(--gb-font, monospace);
+  text-shadow: 1px 0 var(--fr-red-dk, #5a1a10), 0 1px var(--fr-red-dk, #5a1a10), 1px 1px var(--fr-red-dk, #5a1a10);
+  pointer-events: auto;
+}
+
+/* Recorde de XP/h por local (cartões da lista de caçadas e painel da sessão) */
+.phx-rec {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  color: var(--fr-gold, #f8d030);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  cursor: help;
+}
+.phx-rec > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.phx-rec > img { width: 24px; height: 24px; flex: none; image-rendering: pixelated; object-fit: contain; }
+.phx-rec-card {
+  grid-column: 1 / -1;
+  margin: 2px 0;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.28);
+}
+.phx-rec-run { margin-top: 6px; }
