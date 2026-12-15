@@ -265,8 +265,38 @@ const { ipcRenderer } = require('electron');
       ultimoCartao = { nome: t.replace(/^[^!]*!\s*/, '').trim(), img: art ? art.src : '', t: Date.now() };
     }
   }
+  // A aba "Sistema" do chat mostra os shinys do servidor todo ("00:24 Fulano capturou um Paras SHINY!"):
+  // só vale a linha em que o jogador é o nick desta conta. As linhas que já estavam lá ao abrir não avisam.
+  const RE_CHAT = [/^(.+?) capturou um[a]? (.+?) SHINY\b/i, /^(.+?) caught a SHINY (.+?)(?: with the .+)?!?$/i];
+  let chatPronto = false, ultimoAviso = 0;
+  function linhasNovasDoChat() {
+    const log = document.querySelector('.chat-system-log');
+    if (!log) return [];
+    const novas = [];
+    for (const el of log.children) {
+      if (el.dataset.phx) continue;
+      el.dataset.phx = '1';
+      if (chatPronto) novas.push(el.textContent.replace(/\s+/g, ' ').trim().replace(/^\d{1,2}:\d{2}(:\d{2})?\s*/, ''));
+    }
+    chatPronto = true;
+    return novas;
+  }
+  const mesmoNick = (a, b) => chave(a) === chave(b);
+  function avisarShiny(dados) {
+    if (Date.now() - ultimoAviso < 30000) return; // o chat e o contador ✦ contam o mesmo shiny
+    ultimoAviso = Date.now();
+    ipcRenderer.send('game:shiny', { local: localAtual(), ...dados });
+  }
   function vigiarShiny() {
     olharCartoes();
+    const nick = lerTreinador(findChip()).nick;
+    for (const t of linhasNovasDoChat()) {
+      if (!nick) continue;
+      for (const re of RE_CHAT) {
+        const m = t.match(re);
+        if (m && mesmoNick(m[1], nick)) { avisarShiny({ qtd: 1, nome: m[2].trim(), img: '' }); break; }
+      }
+    }
     const n = shinysDaSessao();
     if (n === null) return;
     if (shinyBase === null || n < shinyBase) { shinyBase = n; return; } // primeira leitura ou sessão nova
@@ -275,7 +305,7 @@ const { ipcRenderer } = require('electron');
     shinyBase = n;
     const c = ultimoCartao && Date.now() - ultimoCartao.t < 15000 ? ultimoCartao : null;
     ultimoCartao = null;
-    ipcRenderer.send('game:shiny', { qtd, nome: c ? c.nome : '', img: c ? c.img : '', local: localAtual() });
+    avisarShiny({ qtd, nome: c ? c.nome : '', img: c ? c.img : '' });
   }
 
   // ---------- 3) Leitura para o app ----------

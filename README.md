@@ -8,9 +8,14 @@ App de PC (Windows e Linux) para o **Pokehunt**: suas contas do jogo num lugar s
 - **Início:** um cartão por conta com nível, XP/h, XP que falta, tempo e horário do próximo nível, local da caçada e pokémon em campo. Mostra também se você está batendo o recorde daquele local.
 - **Tempo pro próximo nível:** aparece no HUD do treinador dentro do jogo (⏱), nas abas e no Início.
 - **Recordes de XP/h:** depois de 5 min caçando num local, guarda o maior XP/h e o pokémon em campo. Cada conta tem os seus. Aparece nos cartões da lista de caçadas, no painel da sessão e na aba Recordes (filtro por conta, busca, ordenação, exportar e importar).
-- **Avisos do Windows:** subiu de nível, shiny capturado (só os das suas contas) e conta que saiu do jogo.
+- **Avisos do Windows:** subiu de nível, shiny capturado (só os das suas contas, pelo contador ✦ da sessão e pela aba Sistema do chat), conta sem ganhar XP, conta reaberta e conta que saiu do jogo.
+- **Tela dividida:** todas as contas ao mesmo tempo (2 lado a lado, 3 ou 4 em grade), com zoom próprio. Alterna com o modo de uma conta por vez.
+- **Conta principal (★):** fica sempre em primeiro e é a que abre selecionada. As outras abas mudam de ordem arrastando.
+- **Diário:** horas logadas por conta (hoje, na semana e agora), XP, níveis ganhos e locais caçados, dia a dia (últimos 90 dias, em `diario.json`).
+- **Vigia:** avisa a conta que está caçando sem ganhar XP há X min e reabre sozinho a página que travou ou fechou.
+- **Economia:** contas que não estão na tela ficam sem som e sem animações; dá para reabrir sozinha a conta que passar de X MB.
 - **Bandeja e abrir com o Windows:** fechar a janela esconde na bandeja; dá para abrir escondido junto com o PC.
-- **Por conta:** zoom, som ligado/desligado, recarregar, renomear e mudar a ordem.
+- **Por conta:** zoom, som ligado/desligado, recarregar e renomear.
 
 ## Desenvolvimento
 

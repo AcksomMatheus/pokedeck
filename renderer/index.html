@@ -12,6 +12,7 @@
     <button class="nav on" data-page="home" title="Início"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z"/></svg><span>Início</span></button>
     <button class="nav" data-page="jogo" title="Jogar: suas contas do Pokehunt"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h6m6 0h6"/><circle cx="12" cy="12" r="3"/></svg><span>Jogar</span></button>
     <button class="nav" data-page="recordes" title="Recordes de XP/h por local"><svg viewBox="0 0 24 24"><path d="M8 4h8v5a4 4 0 0 1-8 0zM8 6H5a3 3 0 0 0 3 4m8-4h3a3 3 0 0 1-3 4M12 13v4m-4 3h8"/></svg><span>Recordes</span></button>
+    <button class="nav" data-page="diario" title="Diário: horas logadas, XP, níveis e locais de cada dia"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4m6-4v4M8 14h3m-3 3h6"/></svg><span>Diário</span></button>
     <div class="rail-fill"></div>
     <button class="nav" data-page="ajuda" title="Ajuda"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.6v.6M12 17h.01"/></svg><span>Ajuda</span></button>
     <button class="nav" data-page="ajustes" title="Ajustes"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M4.9 4.9l2.1 2.1m10 10l2.1 2.1M4.9 19.1l2.1-2.1m10-10l2.1-2.1"/></svg><span>Ajustes</span></button>
@@ -47,15 +48,35 @@
       <div class="card"><table class="tbl" id="rec-tbl"></table></div>
     </section>
 
+    <section class="page" id="page-diario">
+      <header class="page-head">
+        <div><h1>Diário das contas</h1><p class="sub">Horas logadas, XP, níveis ganhos e onde cada conta caçou, dia a dia. Fica só neste PC (os últimos 90 dias).</p></div>
+        <div class="row"><select id="dia-conta" title="Mostrar o diário de qual conta"><option value="">Todas as contas</option></select></div>
+      </header>
+      <div id="dia-resumo" class="cards"></div>
+      <h2 class="sec">Dia a dia</h2>
+      <div class="card"><table class="tbl" id="dia-tbl"></table></div>
+    </section>
+
     <section class="page" id="page-ajuda">
       <header class="page-head"><div><h1>Ajuda</h1></div></header>
       <div class="card prose">
         <h3>Contas</h3>
         <p>Cada conta tem o seu login separado, guardado só neste PC. Clique em <b>+ Conta</b> e entre no Pokehunt como faria no navegador. Todas as contas continuam caçando mesmo quando você está vendo outra ou com o app na bandeja.</p>
+        <h3>Avisos de shiny</h3>
+        <p>O PokeDeck avisa quando uma das suas contas captura um shiny: ele olha o contador ✦ do painel da sessão e a aba Sistema do chat, onde só vale a linha com o nick da própria conta. Os shinys de outros jogadores não geram aviso.</p>
         <h3>Tempo pro próximo nível</h3>
         <p>Aparece no HUD do treinador (⏱) e no Início. Ele mede o XP que entrou nos últimos 15 min. No primeiro minuto usa o XP/h do painel da sessão e mostra um <b>~</b> na frente.</p>
         <h3>Recordes</h3>
-        <p>Depois de 5 min caçando num local, o PokeDeck guarda o maior XP/h que você fez ali e o pokémon em campo. O recorde aparece nos cartões da lista de caçadas, no painel da sessão e na aba Recordes. Os recordes valem para todas as contas.</p>
+        <p>Depois de 5 min caçando num local, o PokeDeck guarda o maior XP/h que você fez ali e o pokémon em campo. O recorde aparece nos cartões da lista de caçadas, no painel da sessão e na aba Recordes. Cada conta tem os seus recordes.</p>
+        <h3>Tela dividida</h3>
+        <p>Em <b>Jogar</b>, o botão <b>▦ Dividir tela</b> mostra todas as contas ao mesmo tempo: 2 lado a lado, 3 ou 4 em grade. O zoom da tela dividida fica na barra de cima. Clique em <b>⤢</b> numa conta para voltar a ver só ela.</p>
+        <h3>Conta principal e ordem das abas</h3>
+        <p>A <b>★</b> marca a conta principal: ela fica em primeiro e é a que abre selecionada. Para mudar a ordem das outras, arraste as abas lá em cima.</p>
+        <h3>Diário e vigia</h3>
+        <p>O Diário conta as horas logadas, o XP, os níveis e os locais de cada conta por dia. O vigia avisa quando uma conta está caçando sem ganhar XP há alguns minutos e reabre sozinho a conta cuja página travou. Os dois se ajustam em Ajustes.</p>
+        <h3>Economia</h3>
+        <p>As contas que não estão na tela ficam sem som e sem animações (elas continuam caçando). Em Ajustes dá para ligar um limite de memória: a conta que passar dele é reaberta sozinha.</p>
         <h3>Se algo parar de aparecer</h3>
         <p>O Pokehunt muda bastante. Se o tempo ou os recordes sumirem, recarregue a conta (botão ⟳). Se continuar, o jogo mudou a tela e o PokeDeck precisa de uma atualização.</p>
         <p class="dim">Projeto independente, sem ligação com o Pokehunt. O app só lê a tela do jogo; ele nunca clica nem joga por você.</p>

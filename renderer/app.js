@@ -4,6 +4,11 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const nf = (n) => (n === null || n === undefined || !Number.isFinite(Number(n)) ? '—' : Math.round(n).toLocaleString('pt-BR'));
 const imgOk = (u) => /^(https?:|data:image\/)/.test(u || '');
 const chave = (nome) => (nome || '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+function fmtHoras(ms) {
+  const min = Math.floor((ms || 0) / 60000);
+  if (min < 60) return `${min} min`;
+  return `${Math.floor(min / 60)}h ${String(min % 60).padStart(2, '0')}min`;
+}
 const fmtData = (t) => new Date(t).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' });
 
 let state = null;
@@ -30,12 +35,48 @@ function irPara(p) {
 document.querySelectorAll('.nav[data-page]').forEach((b) => b.addEventListener('click', () => irPara(b.dataset.page)));
 
 // A página do jogo é desenhada pelo app por cima da área #game-area.
+// Na tela dividida, cada conta ganha uma célula: uma faixa com o nome (desenhada aqui) e o jogo logo abaixo.
+const CAB = 30, GAP = 6;
+const emGrade = () => !!(state && state.grade && state.accounts.length > 1);
+function celulas(r) {
+  const n = state.accounts.length;
+  const cols = n <= 2 ? n : n === 3 ? (r.width >= 1500 ? 3 : 2) : 2;
+  const rows = Math.ceil(n / cols);
+  const w = (r.width - GAP * (cols - 1)) / cols, h = (r.height - GAP * (rows - 1)) / rows;
+  return state.accounts.map((a, i) => {
+    const x = (i % cols) * (w + GAP), y = Math.floor(i / cols) * (h + GAP);
+    return { a, x, y, w, h };
+  });
+}
 function syncView() {
   const area = $('#game-area');
   const r = area.getBoundingClientRect();
-  window.deck.invoke('deck:view', page === 'jogo', { x: r.left, y: r.top, width: r.width, height: r.height });
+  const cells = page === 'jogo' && emGrade()
+    ? celulas(r).map((c) => ({ id: c.a.id, rect: { x: r.left + c.x, y: r.top + c.y + CAB, width: c.w, height: c.h - CAB } }))
+    : null;
+  window.deck.invoke('deck:view', page === 'jogo', { x: r.left, y: r.top, width: r.width, height: r.height }, cells);
 }
-new ResizeObserver(syncView).observe($('#game-area'));
+function renderGrade() {
+  const area = $('#game-area');
+  area.classList.toggle('grade', emGrade());
+  if (!emGrade()) { if (area.dataset.modo !== 'uma') { area.dataset.modo = 'uma'; area.innerHTML = '<p class="dim">Carregando o jogo...</p>'; } return; }
+  area.dataset.modo = 'grade';
+  const r = area.getBoundingClientRect();
+  area.innerHTML = celulas(r).map(({ a, x, y, w, h }) => {
+    const l = a.leitura || {};
+    const [cls] = statusConta(a.leitura);
+    return `<div class="cel" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px">
+      <div class="cel-cab"><i class="dot ${cls === 'ok' ? 'ok' : cls === 'bad' ? 'bad' : ''}"></i>${state.principal === a.id ? '<span class="estrela on">★</span>' : ''}
+        <b>${esc(a.name)}</b><span class="dim">${l.nivel ? `Nv ${esc(l.nivel)}` : ''}${l.local ? ` · ${esc(l.local)}` : ''}</span>
+        <span class="t-eta">${l.eta ? `⏱${l.etaAprox ? '~' : ''}${esc(l.eta)}` : ''}</span>
+        <button class="icon-btn mini" data-mute="${esc(a.id)}" title="${a.muted ? 'Ligar o som' : 'Tirar o som'}">${a.muted ? '🔇' : '🔊'}</button>
+        <button class="icon-btn mini" data-so="${esc(a.id)}" title="Ver só esta conta">⤢</button></div>
+    </div>`;
+  }).join('');
+  area.querySelectorAll('[data-so]').forEach((b) => b.addEventListener('click', async () => { await window.deck.invoke('deck:select', b.dataset.so); act('deck:settings', { grade: false }); }));
+  area.querySelectorAll('[data-mute]').forEach((b) => b.addEventListener('click', () => { const a = state.accounts.find((x) => x.id === b.dataset.mute); if (a) act('deck:mute', a.id, !a.muted); }));
+}
+new ResizeObserver(() => { if (page === 'jogo') renderGrade(); syncView(); }).observe($('#game-area'));
 window.addEventListener('resize', syncView);
 
 // ---------- Estado ----------
@@ -73,7 +114,8 @@ function cardConta(a) {
   return `<div class="card acc" data-id="${esc(a.id)}">
     <div class="acc-head">
       ${imgOk(l.retrato) ? `<img src="${esc(l.retrato)}" alt="">` : '<span class="ph"></span>'}
-      <div class="grow"><div class="acc-name">${esc(a.name)}</div><div class="acc-sub">${l.nivel ? `Nível ${esc(l.nivel)}` : 'Nível —'}</div></div>
+      <div class="grow"><div class="acc-name">${esc(a.name)}</div><div class="acc-sub">${l.nivel ? `Nível ${esc(l.nivel)}` : 'Nível —'}${a.logadoDesde ? ` · logada há ${fmtHoras(Date.now() - a.logadoDesde)}` : ''}${a.memMb ? ` · ${nf(a.memMb)} MB` : ''}</div></div>
+      <button class="icon-btn estrela${state.principal === a.id ? ' on' : ''}" data-star="${esc(a.id)}" title="${state.principal === a.id ? 'Conta principal (clique para desmarcar)' : 'Marcar como conta principal'}">${state.principal === a.id ? '★' : '☆'}</button>
       <span class="pill ${cls}">${esc(txt)}</span>
     </div>
     <div class="acc-eta"><b>${l.eta ? `${l.etaAprox ? '~' : ''}${esc(l.eta)}` : '—'}</b><span class="dim">${l.etaHora ? `pro próximo nível · ${esc(l.etaHora)}` : l.logado ? 'medindo o ritmo...' : ''}</span></div>
@@ -90,6 +132,7 @@ function renderHome() {
   const box = $('#home-cards');
   box.innerHTML = state.accounts.map(cardConta).join('') || '<div class="empty">Nenhuma conta. Clique em + Conta.</div>';
   box.querySelectorAll('.acc').forEach((el) => el.addEventListener('click', async () => { await act('deck:select', el.dataset.id); irPara('jogo'); }));
+  box.querySelectorAll('[data-star]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); act('deck:principal', b.dataset.star); }));
   $('#home-add').disabled = state.accounts.length >= state.max;
   const top = Object.values(recordes).sort((a, b) => b.xph - a.xph).slice(0, 5);
   $('#home-top').innerHTML = top.length
@@ -99,35 +142,70 @@ function renderHome() {
 $('#home-add').addEventListener('click', async () => { await act('deck:add'); irPara('jogo'); });
 
 // ---------- Jogar ----------
+let arrastando = null;
 function renderTabs() {
+  if (arrastando) return; // não redesenha no meio de um arraste
+  const grade = emGrade();
   const tabs = state.accounts.map((a) => {
     const l = a.leitura;
     const [cls] = statusConta(l);
-    return `<button class="tab${a.id === state.selected ? ' on' : ''}" data-id="${esc(a.id)}" title="${esc(a.name)}"><i class="dot ${cls === 'ok' ? 'ok' : cls === 'bad' ? 'bad' : ''}"></i><span>${esc(a.name)}</span>${l && l.eta ? `<span class="t-eta">⏱${l.etaAprox ? '~' : ''}${esc(l.eta)}</span>` : ''}</button>`;
+    const principal = state.principal === a.id;
+    return `<button class="tab${!grade && a.id === state.selected ? ' on' : ''}${principal ? ' principal' : ''}" data-id="${esc(a.id)}" draggable="${principal ? 'false' : 'true'}" title="${esc(a.name)}${principal ? ' (principal)' : ' · arraste para mudar a ordem'}"><i class="dot ${cls === 'ok' ? 'ok' : cls === 'bad' ? 'bad' : ''}"></i>${principal ? '<span class="estrela on">★</span>' : ''}<span>${esc(a.name)}</span>${l && l.eta ? `<span class="t-eta">⏱${l.etaAprox ? '~' : ''}${esc(l.eta)}</span>` : ''}</button>`;
   }).join('');
   const add = state.accounts.length < state.max ? '<button class="tab tab-add" id="tab-add" title="Adicionar conta">+ Conta</button>' : '';
-  $('#tabs').innerHTML = tabs + add;
-  $('#tabs').querySelectorAll('.tab[data-id]').forEach((b) => b.addEventListener('click', () => act('deck:select', b.dataset.id)));
+  const div = state.accounts.length > 1 ? `<span class="tabs-fill"></span><button class="tab tab-grade${grade ? ' on' : ''}" id="tab-grade" title="${grade ? 'Voltar para uma conta por vez' : 'Mostrar todas as contas ao mesmo tempo'}">▦ ${grade ? 'Uma por vez' : 'Dividir tela'}</button>` : '';
+  $('#tabs').innerHTML = tabs + add + div;
+  $('#tabs').querySelectorAll('.tab[data-id]').forEach((b) => {
+    b.addEventListener('click', async () => { if (emGrade()) { await window.deck.invoke('deck:select', b.dataset.id); act('deck:settings', { grade: false }); } else act('deck:select', b.dataset.id); });
+    // Arrastar para reordenar (a principal fica sempre em primeiro).
+    b.addEventListener('dragstart', (e) => { arrastando = b.dataset.id; b.classList.add('arrastando'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', b.dataset.id); });
+    b.addEventListener('dragend', () => { arrastando = null; b.classList.remove('arrastando'); $('#tabs').querySelectorAll('.alvo-antes,.alvo-depois').forEach((t) => t.classList.remove('alvo-antes', 'alvo-depois')); renderTabs(); });
+    b.addEventListener('dragover', (e) => {
+      if (!arrastando || arrastando === b.dataset.id) return;
+      e.preventDefault();
+      const r = b.getBoundingClientRect(), depois = e.clientX > r.left + r.width / 2;
+      b.classList.toggle('alvo-antes', !depois); b.classList.toggle('alvo-depois', depois);
+    });
+    b.addEventListener('dragleave', () => b.classList.remove('alvo-antes', 'alvo-depois'));
+    b.addEventListener('drop', (e) => {
+      e.preventDefault();
+      const de = arrastando; if (!de || de === b.dataset.id) return;
+      const r = b.getBoundingClientRect(), depois = e.clientX > r.left + r.width / 2;
+      const ids = state.accounts.map((a) => a.id).filter((id) => id !== de);
+      ids.splice(ids.indexOf(b.dataset.id) + (depois ? 1 : 0), 0, de);
+      arrastando = null;
+      act('deck:order', ids);
+    });
+  });
   const ad = $('#tab-add');
-  if (ad) ad.addEventListener('click', () => act('deck:add'));
+  if (ad) ad.addEventListener('click', async () => { await act('deck:add'); if (emGrade()) act('deck:settings', { grade: false }); });
+  const gr = $('#tab-grade');
+  if (gr) gr.addEventListener('click', () => act('deck:settings', { grade: !grade }));
 }
+const ZOOMS = [0.5, 0.6, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25];
+const opcoesZoom = (atual) => ZOOMS.map((z) => `<option value="${z}"${Math.abs((atual || 1) - z) < 0.01 ? ' selected' : ''}>${Math.round(z * 100)}%</option>`).join('');
 function renderToolbar() {
+  if (emGrade()) {
+    const n = state.accounts.length;
+    $('#toolbar').innerHTML = `<span class="grow" id="tb-info">Tela dividida: ${n} contas ao mesmo tempo. Clique em ⤢ para ver só uma.</span>
+      <label class="dim" for="tb-zoomg">Zoom</label><select id="tb-zoomg" title="Zoom das contas na tela dividida">${opcoesZoom(state.zoomGrade)}</select>`;
+    $('#tb-zoomg').onchange = (e) => act('deck:settings', { zoomGrade: Number(e.target.value) });
+    return;
+  }
   const a = state.accounts.find((x) => x.id === state.selected);
   if (!a) { $('#toolbar').innerHTML = '<span class="grow">Nenhuma conta.</span>'; return; }
   const l = a.leitura || {};
   const info = l.logado ? `${l.nivel ? `Nível ${l.nivel} · ` : ''}${l.local ? `${l.local} · ` : ''}${nf(l.xphMedido || l.xphPainel)} XP/h${l.eta ? ` · próximo nível em ${l.etaAprox ? '~' : ''}${l.eta}` : ''}` : 'Entre na sua conta do Pokehunt nesta aba.';
-  const zooms = [0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25];
+  const principal = state.principal === a.id;
   $('#toolbar').innerHTML = `
     <span class="grow" id="tb-info">${esc(info)}</span>
-    <button class="icon-btn" id="tb-left" title="Mover para a esquerda">‹</button>
-    <button class="icon-btn" id="tb-right" title="Mover para a direita">›</button>
-    <select id="tb-zoom" title="Zoom da página">${zooms.map((z) => `<option value="${z}"${Math.abs((a.zoom || 1) - z) < 0.01 ? ' selected' : ''}>${Math.round(z * 100)}%</option>`).join('')}</select>
+    <button class="icon-btn estrela${principal ? ' on' : ''}" id="tb-star" title="${principal ? 'Deixar de ser a conta principal' : 'Marcar como conta principal: fica em primeiro e abre selecionada'}">${principal ? '★' : '☆'}</button>
+    <select id="tb-zoom" title="Zoom da página">${opcoesZoom(a.zoom)}</select>
     <button class="icon-btn" id="tb-mute" title="${a.muted ? 'Ligar o som' : 'Tirar o som'}">${a.muted ? '🔇' : '🔊'}</button>
     <button class="icon-btn" id="tb-reload" title="Recarregar a conta">⟳</button>
     <button class="btn ghost sm" id="tb-rename">Renomear</button>
     <button class="btn ghost sm" id="tb-remove">Remover</button>`;
-  $('#tb-left').onclick = () => act('deck:move', a.id, -1);
-  $('#tb-right').onclick = () => act('deck:move', a.id, 1);
+  $('#tb-star').onclick = () => act('deck:principal', a.id);
   $('#tb-zoom').onchange = (e) => act('deck:zoom', a.id, Number(e.target.value));
   $('#tb-mute').onclick = () => act('deck:mute', a.id, !a.muted);
   $('#tb-reload').onclick = () => { act('deck:reload', a.id); toast('Recarregando...'); };
@@ -184,15 +262,72 @@ $('#rec-imp').addEventListener('click', async () => {
   recordes = r.recordes; renderRecordes(); toast(r.novos ? `${r.novos} recorde(s) importado(s).` : 'Nenhum recorde novo no arquivo.');
 });
 
+// ---------- Diário ----------
+let diario = { dias: {} };
+const diaDe = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const fmtDia = (d) => { const [y, m, dd] = d.split('-').map(Number); return new Date(y, m - 1, dd).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' }); };
+async function carregarDiario() { diario = (await window.deck.invoke('deck:diario')) || { dias: {} }; if (page === 'diario') renderDiario(); }
+function somar(lista) {
+  const t = { ms: 0, xp: 0, niveis: 0, locais: {} };
+  for (const e of lista) { t.ms += e.ms || 0; t.xp += e.xp || 0; t.niveis += e.niveis || 0; for (const [l, ms] of Object.entries(e.locais || {})) t.locais[l] = (t.locais[l] || 0) + ms; }
+  return t;
+}
+const topLocais = (locais, n = 3) => Object.entries(locais).sort((a, b) => b[1] - a[1]).slice(0, n);
+function renderDiario() {
+  const sel = $('#dia-conta'), filtro = sel.value;
+  sel.innerHTML = `<option value="">Todas as contas</option>${state.accounts.map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}`;
+  sel.value = state.accounts.some((a) => a.id === filtro) ? filtro : '';
+  const hoje = diaDe(Date.now());
+  const semana = new Set([...Array(7)].map((_, i) => diaDe(Date.now() - i * 86400000)));
+  const contas = state.accounts.filter((a) => !sel.value || a.id === sel.value);
+  $('#dia-resumo').innerHTML = contas.map((a) => {
+    const h = somar([(diario.dias[hoje] || {})[a.id]].filter(Boolean));
+    const s = somar([...semana].map((d) => (diario.dias[d] || {})[a.id]).filter(Boolean));
+    const loc = topLocais(s.locais, 1)[0];
+    return `<div class="card">
+      <div class="acc-head"><div class="grow"><div class="acc-name">${state.principal === a.id ? '<span class="estrela on">★</span> ' : ''}${esc(a.name)}</div>
+        <div class="acc-sub">${a.logadoDesde ? `Logada agora há ${fmtHoras(Date.now() - a.logadoDesde)}` : 'Não está logada agora'}</div></div></div>
+      <div class="acc-grid">
+        <div><small>Hoje</small>${fmtHoras(h.ms)}</div><div><small>Na semana</small>${fmtHoras(s.ms)}</div>
+        <div><small>XP hoje</small>${nf(h.xp)}</div><div><small>XP na semana</small>${nf(s.xp)}</div>
+        <div><small>Níveis hoje</small>${nf(h.niveis)}</div><div><small>Níveis na semana</small>${nf(s.niveis)}</div>
+      </div>
+      ${loc ? `<div class="rec-line">Mais caçado na semana: ${esc(loc[0])} (${fmtHoras(loc[1])})</div>` : ''}
+    </div>`;
+  }).join('') || '<div class="empty">Nenhuma conta.</div>';
+  const linhas = [];
+  for (const d of Object.keys(diario.dias).sort().reverse().slice(0, 30)) {
+    for (const [id, e] of Object.entries(diario.dias[d])) {
+      if (sel.value && id !== sel.value) continue;
+      const a = state.accounts.find((x) => x.id === id);
+      linhas.push(`<tr><td>${esc(fmtDia(d))}</td><td>${esc(a ? a.name : e.conta || '—')}</td><td class="num">${fmtHoras(e.ms)}</td><td>${nf(e.xp)}</td><td>${nf(e.niveis)}</td>
+        <td class="dim">${topLocais(e.locais || {}).map(([l, ms]) => `${esc(l)} (${fmtHoras(ms)})`).join(' · ') || '—'}</td></tr>`);
+    }
+  }
+  $('#dia-tbl').innerHTML = `<thead><tr><th>Dia</th><th>Conta</th><th>Logada</th><th>XP</th><th>Níveis</th><th>Locais caçados</th></tr></thead><tbody>${
+    linhas.join('') || '<tr><td colspan="6" class="empty">Ainda sem dias guardados. O diário começa a contar quando uma conta está logada no jogo.</td></tr>'}</tbody>`;
+}
+$('#dia-conta').addEventListener('change', renderDiario);
+
 // ---------- Ajustes ----------
 function renderAjustes() {
   const sw = (id, on, t, d) => `<div class="item"><div class="grow"><b>${t}</b><small>${d}</small></div><label class="switch"><input type="checkbox" id="${id}"${on ? ' checked' : ''}><span></span></label></div>`;
+  const sel = (id, atual, opcoes, t, d) => `<div class="item"><div class="grow"><b>${t}</b><small>${d}</small></div><select id="${id}">${opcoes.map(([v, txt]) => `<option value="${v}"${Number(atual) === v ? ' selected' : ''}>${txt}</option>`).join('')}</select></div>`;
   $('#ajustes').innerHTML = [
     sw('aj-bandeja', state.bandeja, 'Fechar vai para a bandeja', 'O X esconde a janela e as contas continuam caçando. Para sair de vez, use o ícone na bandeja.'),
     sw('aj-pc', state.iniciarComPC, 'Abrir junto com o Windows', 'Abre escondido na bandeja, já com as contas caçando.'),
     sw('aj-nivel', state.avisos.nivel, 'Avisar quando subir de nível', 'Uma notificação do Windows com o nível novo.'),
     sw('aj-shiny', state.avisos.shiny, 'Avisar quando capturar um shiny', 'Só os shinys que as suas contas pegam, não os que outras pessoas do servidor pegam.'),
     sw('aj-caiu', state.avisos.caiu, 'Avisar se uma conta sair do jogo', 'Se a página da conta ficar 2 min sem mostrar o jogo.'),
+    '<h2 class="sec">Vigia</h2>',
+    sel('aj-semxp', state.vigia.semXpMin, [[0, 'Desligado'], [5, '5 min'], [10, '10 min'], [15, '15 min'], [20, '20 min'], [30, '30 min'], [60, '1 hora']], 'Avisar conta caçando sem ganhar XP', 'Quando a conta está logada num local de caçada, mas o XP não sobe há esse tempo.'),
+    sw('aj-trava', state.vigia.reabrirTravada, 'Reabrir sozinho a conta que travar', 'Se a página parar de responder por 2 min ou fechar sozinha, o PokeDeck abre de novo (no máximo uma vez a cada 5 min).'),
+    sw('aj-travou', state.avisos.travou, 'Avisar quando reabrir uma conta', 'Uma notificação dizendo qual conta foi reaberta e por quê.'),
+    '<h2 class="sec">Economia</h2>',
+    sw('aj-fsom', state.economia.fundoSemSom, 'Contas no fundo sem som', 'Só toca o som da conta que está na tela. As outras continuam caçando.'),
+    sw('aj-fanim', state.economia.fundoSemAnimacao, 'Contas no fundo sem animações', 'Desliga as animações das páginas que não estão na tela, para gastar menos o PC.'),
+    sel('aj-mb', state.economia.limiteMb, [[0, 'Desligado'], [800, '800 MB'], [1000, '1 GB'], [1500, '1,5 GB'], [2000, '2 GB'], [3000, '3 GB']], 'Reabrir a conta que passar de', `A conta que usar mais memória que isso é reaberta sozinha. Agora: ${state.accounts.map((a) => `${esc(a.name)} ${a.memMb ? nf(a.memMb) + ' MB' : '—'}`).join(' · ')}.`),
+    '<h2 class="sec">Outros</h2>',
     `<div class="item"><div class="grow"><b>Apagar todos os recordes</b><small>Não dá para desfazer. Exporte antes se quiser guardar.</small></div><button class="btn ghost sm" id="aj-zerar">Apagar</button></div>`,
     `<div class="item"><div class="grow"><b>PokeDeck ${esc(state.versao)}</b><small>Até ${state.max} contas. Os logins ficam só neste PC.</small></div></div>`,
   ].join('');
@@ -202,6 +337,12 @@ function renderAjustes() {
   on('#aj-nivel', (v) => act('deck:settings', { avisos: { nivel: v } }));
   on('#aj-shiny', (v) => act('deck:settings', { avisos: { shiny: v } }));
   on('#aj-caiu', (v) => act('deck:settings', { avisos: { caiu: v } }));
+  on('#aj-trava', (v) => act('deck:settings', { vigia: { reabrirTravada: v } }));
+  on('#aj-travou', (v) => act('deck:settings', { avisos: { travou: v } }));
+  on('#aj-fsom', (v) => act('deck:settings', { economia: { fundoSemSom: v } }));
+  on('#aj-fanim', (v) => act('deck:settings', { economia: { fundoSemAnimacao: v } }));
+  $('#aj-semxp').addEventListener('change', (e) => act('deck:settings', { vigia: { semXpMin: Number(e.target.value) }, avisos: { semXp: Number(e.target.value) > 0 } }));
+  $('#aj-mb').addEventListener('change', (e) => act('deck:settings', { economia: { limiteMb: Number(e.target.value) } }));
   $('#aj-zerar').addEventListener('click', async () => {
     const b = $('#aj-zerar');
     if (b.dataset.conf) { recordes = await window.deck.invoke('deck:recorde:apagar', '*'); toast('Recordes apagados.'); renderAjustes(); }
@@ -213,17 +354,19 @@ function renderAjustes() {
 function render() {
   if (!state) return;
   if (page === 'home') renderHome();
-  if (page === 'jogo') { renderTabs(); renderToolbar(); requestAnimationFrame(syncView); }
+  if (page === 'jogo') { renderTabs(); renderToolbar(); renderGrade(); requestAnimationFrame(syncView); }
   if (page === 'recordes') renderRecordes();
-  if (page === 'ajustes') renderAjustes();
+  if (page === 'diario') { renderDiario(); carregarDiario(); }
+  if (page === 'ajustes' && !document.activeElement?.matches('#ajustes select')) renderAjustes();
 }
 // Leituras chegam a cada 5 s: redesenha só o que mostra números (sem mexer em campo sendo editado).
 function renderVivo() {
   if (!state) return;
   if (page === 'home') renderHome();
-  if (page === 'jogo') { renderTabs(); if (!$('#tb-nome')) renderToolbar(); }
+  if (page === 'jogo') { renderTabs(); if (!$('#tb-nome')) renderToolbar(); if (emGrade()) renderGrade(); }
 }
 setInterval(renderVivo, 15000);
+setInterval(() => { if (page === 'diario') carregarDiario(); }, 60000);
 
 (async () => {
   recordes = await window.deck.invoke('deck:recordes');

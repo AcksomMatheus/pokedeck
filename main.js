@@ -3,6 +3,8 @@
 // Só a conta aberta na tela é desenhada; as outras continuam ligadas e caçando sem aparecer.
 // Dentro de cada conta roda game/game-preload.js: o tempo pro próximo nível e os recordes de XP/h
 // (a extensão que fizemos, agora embutida) e a leitura que alimenta o Início do app.
+// Com a tela dividida, todas as contas aparecem juntas, cada uma na sua célula.
+// Aqui também ficam o diário (diario.json), o vigia (sem XP, página travada) e a economia (fundo sem som/animação, limite de MB).
 const { app, BrowserWindow, WebContentsView, ipcMain, session, shell, Tray, Menu, Notification, nativeImage, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
@@ -49,7 +51,12 @@ const DEFAULT_CONFIG = {
   selected: 'a1',
   bandeja: true,          // fechar a janela esconde na bandeja (o jogo continua)
   iniciarComPC: false,
-  avisos: { nivel: true, shiny: true, caiu: true },
+  avisos: { nivel: true, shiny: true, caiu: true, semXp: true, travou: true },
+  principal: null,        // id da conta principal (★): fica em primeiro e abre selecionada
+  grade: false,           // tela dividida entre todas as contas
+  zoomGrade: 0.67,        // zoom das contas na tela dividida
+  vigia: { semXpMin: 10, reabrirTravada: true },               // semXpMin 0 = desligado
+  economia: { fundoSemSom: true, fundoSemAnimacao: true, limiteMb: 0 }, // limiteMb 0 = desligado
   janela: null,
 };
 let config;
@@ -99,19 +106,48 @@ function migrarRecordes() {
   saveRecordes();
 }
 
+// ---------- Diário: horas logadas, XP, níveis e locais por dia, de cada conta ----------
+// diario.json: { dias: { "2026-12-15": { "<id>": { conta, ms, xp, niveis, locais: { "<local>": ms } } } } }
+let diario = { dias: {} }, diarioSujo = false;
+const DIAS_GUARDADOS = 90;
+const diaDe = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+function saveDiario() {
+  if (!diarioSujo) return;
+  const dias = Object.keys(diario.dias).sort();
+  for (const d of dias.slice(0, Math.max(0, dias.length - DIAS_GUARDADOS))) delete diario.dias[d];
+  writeJson('diario.json', diario);
+  diarioSujo = false;
+}
+function registrarDiario(a, antes, l) {
+  if (!antes || !antes.logado || !l.logado) return;
+  const dt = Math.min(30000, l.em - antes.em);
+  if (!(dt > 0)) return;
+  const dia = (diario.dias[diaDe(l.em)] ||= {});
+  const e = (dia[a.id] ||= { conta: a.name, ms: 0, xp: 0, niveis: 0, locais: {} });
+  e.conta = a.name;
+  e.ms += dt;
+  if (l.local) e.locais[l.local] = (e.locais[l.local] || 0) + dt;
+  if (antes.nivel && l.nivel && Number(l.nivel) > Number(antes.nivel)) e.niveis += Number(l.nivel) - Number(antes.nivel);
+  else if (Number.isFinite(antes.xpFaltam) && Number.isFinite(l.xpFaltam) && antes.xpFaltam > l.xpFaltam) e.xp += antes.xpFaltam - l.xpFaltam;
+  diarioSujo = true;
+}
+
 // ---------- Janela ----------
 let win = null, tray = null, quitting = false;
 const views = new Map();     // id -> WebContentsView
 const leituras = new Map();  // id -> última leitura da conta
-let gameVisible = false, gameRect = null;
+const logadoDesde = new Map(); // id -> desde quando a conta está logada sem parar
+const memoria = new Map();   // id -> MB que a página da conta está usando
+let gameVisible = false, gameRect = null, gameCells = null;
 
 function send(ch, payload) { if (win && !win.isDestroyed()) win.webContents.send(ch, payload); }
 const account = (id) => config.accounts.find((a) => a.id === id);
 function snapshot() {
   return {
-    accounts: config.accounts.map((a) => ({ ...a, leitura: leituras.get(a.id) || null })),
-    selected: config.selected, max: MAX_ACCOUNTS,
+    accounts: config.accounts.map((a) => ({ ...a, leitura: leituras.get(a.id) || null, logadoDesde: logadoDesde.get(a.id) || null, memMb: memoria.get(a.id) || null })),
+    selected: config.selected, max: MAX_ACCOUNTS, principal: config.principal,
     bandeja: config.bandeja, iniciarComPC: config.iniciarComPC, avisos: config.avisos,
+    grade: config.grade, zoomGrade: config.zoomGrade, vigia: config.vigia, economia: config.economia,
     versao: app.getVersion(),
   };
 }
@@ -198,9 +234,23 @@ function openAccount(a) {
     return { action: 'deny' };
   });
   wc.on('will-navigate', (e, url) => { if (!trusted(url)) { e.preventDefault(); if (/^https?:/.test(url)) shell.openExternal(url); } });
-  wc.on('dom-ready', () => { if (isGame(wc.getURL())) wc.insertCSS(OVERLAY_CSS).catch(() => {}); });
-  wc.on('did-finish-load', () => { wc.setZoomFactor(a.zoom || 1); });
-  wc.on('render-process-gone', () => { setTimeout(() => { if (!wc.isDestroyed()) wc.reload(); }, 3000); });
+  wc.on('dom-ready', () => {
+    if (isGame(wc.getURL())) wc.insertCSS(OVERLAY_CSS).catch(() => {});
+    semAnimacao.delete(a.id); // a página nova não tem mais o CSS de antes
+    aplicarFundo(a.id);
+  });
+  wc.on('did-start-loading', () => { carregouEm.set(a.id, Date.now()); });
+  wc.on('did-finish-load', () => { aplicarFundo(a.id); });
+  wc.on('render-process-gone', () => {
+    const motivo = motivoQueda.get(a.id) || 'a página da conta fechou sozinha';
+    motivoQueda.delete(a.id);
+    setTimeout(() => { if (!wc.isDestroyed()) reabrir(a.id, motivo, true); }, 3000);
+  });
+  wc.on('unresponsive', () => {
+    travadaDesde.set(a.id, Date.now());
+    setTimeout(() => { if (travadaDesde.has(a.id) && !wc.isDestroyed() && config.vigia.reabrirTravada) reabrir(a.id, 'a página da conta travou', false, true); }, 30000);
+  });
+  wc.on('responsive', () => travadaDesde.delete(a.id));
   wc.on('before-input-event', (e, input) => {
     if (input.type !== 'keyDown') return;
     if (input.key === 'F5' || (input.control && input.key.toLowerCase() === 'r')) { e.preventDefault(); wc.reload(); }
@@ -219,24 +269,102 @@ function closeAccount(id) {
   leituras.delete(id);
 }
 
+// Onde cada conta aparece: uma por vez (a selecionada) ou, com a tela dividida, cada uma na sua célula.
+function boundsDe(id) {
+  if (!gameVisible) return null;
+  if (config.grade && gameCells) { const c = gameCells.find((x) => x.id === id); return c ? c.rect : null; }
+  return id === config.selected && gameRect ? gameRect : null;
+}
 function layout() {
   if (!win || win.isDestroyed()) return;
   for (const [id, v] of views) {
-    const show = gameVisible && gameRect && id === config.selected;
+    const rect = boundsDe(id);
     const attached = win.contentView.children.includes(v);
-    if (show) { if (!attached) win.contentView.addChildView(v); v.setBounds(gameRect); }
+    if (rect) { if (!attached) win.contentView.addChildView(v); v.setBounds(rect); }
     else if (attached) win.contentView.removeChildView(v);
+    aplicarFundo(id);
   }
 }
 
+// ---------- Economia: contas no fundo sem som e sem animações ----------
+const NO_ANIM_CSS = '*, *::before, *::after { animation: none !important; transition: none !important; }';
+const semAnimacao = new Map(); // id -> chave do CSS inserido
+function aplicarFundo(id) {
+  const a = account(id), v = views.get(id);
+  if (!a || !v || v.webContents.isDestroyed()) return;
+  const wc = v.webContents, visivel = !!boundsDe(id) && win && win.isVisible() && !win.isMinimized();
+  wc.setAudioMuted(a.muted !== false || (config.economia.fundoSemSom && !visivel));
+  const zoom = config.grade && gameVisible ? config.zoomGrade : a.zoom || 1;
+  if (Math.abs(wc.getZoomFactor() - zoom) > 0.001) wc.setZoomFactor(zoom);
+  const quer = config.economia.fundoSemAnimacao && !visivel && isGame(wc.getURL());
+  if (quer && !semAnimacao.has(id)) {
+    semAnimacao.set(id, null);
+    wc.insertCSS(NO_ANIM_CSS).then((k) => { if (semAnimacao.has(id)) semAnimacao.set(id, k); else wc.removeInsertedCSS(k).catch(() => {}); }).catch(() => semAnimacao.delete(id));
+  } else if (!quer && semAnimacao.has(id)) {
+    const k = semAnimacao.get(id);
+    semAnimacao.delete(id);
+    if (k) wc.removeInsertedCSS(k).catch(() => {});
+  }
+}
+const aplicarFundoTodas = () => { for (const id of views.keys()) aplicarFundo(id); };
+
+// ---------- Vigia: página travada ou pesada demais é reaberta ----------
+const carregouEm = new Map(), travadaDesde = new Map(), reabertaEm = new Map();
+const motivoQueda = new Map();
+function reabrir(id, motivo, forcar = false, matar = false) {
+  const a = account(id), v = views.get(id);
+  if (!a || !v || v.webContents.isDestroyed()) return;
+  if (!forcar && Date.now() - (reabertaEm.get(id) || 0) < 5 * 60 * 1000) return; // no máximo uma vez a cada 5 min
+  reabertaEm.set(id, Date.now());
+  travadaDesde.delete(id);
+  // Página travada não obedece a um loadURL: fecha o processo dela e o render-process-gone reabre.
+  if (matar) { motivoQueda.set(id, motivo); try { v.webContents.forcefullyCrashRenderer(); return; } catch { motivoQueda.delete(id); } }
+  v.webContents.loadURL(GAME);
+  if (config.avisos.travou) notify(`${a.name} foi reaberta`, `O PokeDeck reabriu a conta porque ${motivo}.`);
+}
+function vigiarPaginas() {
+  const agora = Date.now();
+  for (const [id, v] of views) {
+    if (v.webContents.isDestroyed() || v.webContents.isLoading()) continue;
+    // A página do jogo manda uma leitura a cada 5 s; 2 min sem nada é página parada.
+    const ultimo = Math.max((leituras.get(id) || {}).em || 0, carregouEm.get(id) || 0);
+    if (config.vigia.reabrirTravada && ultimo && agora - ultimo > 2 * 60 * 1000) reabrir(id, 'a página parou de responder', false, true);
+  }
+}
+function medirMemoria() {
+  const porPid = new Map();
+  for (const m of app.getAppMetrics()) porPid.set(m.pid, m.memory ? m.memory.workingSetSize : 0); // KB
+  for (const [id, v] of views) {
+    if (v.webContents.isDestroyed()) continue;
+    const kb = porPid.get(v.webContents.getOSProcessId());
+    if (!kb) continue;
+    const mb = Math.round(kb / 1024);
+    memoria.set(id, mb);
+    const lim = config.economia.limiteMb;
+    if (lim > 0 && mb > lim) reabrir(id, `estava usando ${mb} MB (o limite é ${lim} MB)`);
+  }
+  pushState();
+}
+
 // ---------- Leituras e avisos ----------
-const caidaDesde = new Map();
+const caidaDesde = new Map(), semXpDesde = new Map(), semXpAvisado = new Set();
 function onLeitura(id, l) {
   const a = account(id);
   if (!a || !l) return;
   const antes = leituras.get(id);
   l.em = Date.now();
   leituras.set(id, l);
+  travadaDesde.delete(id);
+  registrarDiario(a, antes, l);
+  if (l.logado) { if (!logadoDesde.has(id)) logadoDesde.set(id, l.em); } else logadoDesde.delete(id);
+  // Vigia: caçando e sem XP entrar há X min (o "faltam" e o nível não mudam).
+  const xpMudou = !antes || antes.xpFaltam !== l.xpFaltam || antes.nivel !== l.nivel || !antes.logado;
+  if (xpMudou || !l.logado || !l.local) { semXpDesde.set(id, l.em); semXpAvisado.delete(id); }
+  const lim = (config.vigia.semXpMin | 0) * 60000;
+  if (lim > 0 && config.avisos.semXp && !semXpAvisado.has(id) && l.em - (semXpDesde.get(id) || l.em) >= lim) {
+    semXpAvisado.add(id);
+    notify(`${a.name} está sem ganhar XP`, `Logada em ${l.local}, mas sem XP há ${config.vigia.semXpMin} min. Confira a caçada.`);
+  }
   if (l.nick && a.name !== l.nick && a.autoNome !== false && /^Conta \d+$/.test(a.name)) { a.name = l.nick.slice(0, 24); saveConfig(); renomearRecordes(a); }
   if (antes && l.nivel && antes.nivel && Number(l.nivel) > Number(antes.nivel) && config.avisos.nivel)
     notify(`${a.name} subiu de nível!`, `Agora no nível ${l.nivel}.`);
@@ -291,11 +419,27 @@ function setupIpc() {
   // Vindos da tela do app
   ipcMain.handle('deck:state', () => snapshot());
   ipcMain.handle('deck:recordes', () => recordes);
-  ipcMain.handle('deck:view', (_e, visible, rect) => {
+  const retangulo = (r) => (r && r.width > 0 && r.height > 0 ? { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) } : null);
+  ipcMain.handle('deck:view', (_e, visible, rect, cells) => {
     gameVisible = !!visible;
-    if (rect && rect.width > 0 && rect.height > 0) gameRect = { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) };
+    gameRect = retangulo(rect) || gameRect;
+    gameCells = Array.isArray(cells) ? cells.map((c) => ({ id: String(c.id), rect: retangulo(c.rect) })).filter((c) => c.rect && account(c.id)) : null;
     layout();
     return true;
+  });
+  ipcMain.handle('deck:diario', () => diario);
+  ipcMain.handle('deck:principal', (_e, id) => {
+    config.principal = config.principal === id || !account(id) ? null : id;
+    fixarPrincipal(); saveConfig();
+    return snapshot();
+  });
+  ipcMain.handle('deck:order', (_e, ids) => {
+    if (Array.isArray(ids)) {
+      const pos = new Map(ids.map((id, i) => [String(id), i]));
+      config.accounts.sort((x, y) => (pos.has(x.id) ? pos.get(x.id) : 99) - (pos.has(y.id) ? pos.get(y.id) : 99));
+      fixarPrincipal(); saveConfig();
+    }
+    return snapshot();
   });
   ipcMain.handle('deck:select', (_e, id) => { if (account(id)) { config.selected = id; saveConfig(); layout(); } return snapshot(); });
   ipcMain.handle('deck:add', () => {
@@ -312,6 +456,8 @@ function setupIpc() {
     if (r.response !== 0) return snapshot();
     closeAccount(id);
     config.accounts = config.accounts.filter((x) => x.id !== id);
+    memoria.delete(id); logadoDesde.delete(id); semAnimacao.delete(id);
+    fixarPrincipal();
     if (config.selected === id) config.selected = config.accounts[0] ? config.accounts[0].id : null;
     saveConfig();
     try { await session.fromPartition(partitionOf(id)).clearStorageData(); } catch {}
@@ -319,20 +465,31 @@ function setupIpc() {
     return snapshot();
   });
   ipcMain.handle('deck:rename', (_e, id, name) => { const a = account(id); if (a && String(name || '').trim()) { a.name = String(name).trim().slice(0, 24); a.autoNome = false; saveConfig(); renomearRecordes(a); } return snapshot(); });
-  ipcMain.handle('deck:mute', (_e, id, muted) => { const a = account(id); const v = views.get(id); if (a) { a.muted = !!muted; saveConfig(); if (v) v.webContents.setAudioMuted(a.muted); } return snapshot(); });
-  ipcMain.handle('deck:zoom', (_e, id, z) => { const a = account(id); const v = views.get(id); if (a) { a.zoom = Math.max(0.5, Math.min(1.5, Number(z) || 1)); saveConfig(); if (v) v.webContents.setZoomFactor(a.zoom); } return snapshot(); });
+  ipcMain.handle('deck:mute', (_e, id, muted) => { const a = account(id); if (a) { a.muted = !!muted; saveConfig(); aplicarFundo(id); } return snapshot(); });
+  ipcMain.handle('deck:zoom', (_e, id, z) => { const a = account(id); if (a) { a.zoom = Math.max(0.5, Math.min(1.5, Number(z) || 1)); saveConfig(); aplicarFundo(id); } return snapshot(); });
   ipcMain.handle('deck:reload', (_e, id) => { const v = views.get(id); if (v) v.webContents.loadURL(GAME); return snapshot(); });
   ipcMain.handle('deck:move', (_e, id, dir) => {
     const i = config.accounts.findIndex((a) => a.id === id), j = i + (dir < 0 ? -1 : 1);
-    if (i >= 0 && j >= 0 && j < config.accounts.length) { [config.accounts[i], config.accounts[j]] = [config.accounts[j], config.accounts[i]]; saveConfig(); }
+    if (i >= 0 && j >= 0 && j < config.accounts.length) { [config.accounts[i], config.accounts[j]] = [config.accounts[j], config.accounts[i]]; fixarPrincipal(); saveConfig(); }
     return snapshot();
   });
   ipcMain.handle('deck:settings', (_e, s) => {
     if (s && typeof s === 'object') {
       if ('bandeja' in s) config.bandeja = !!s.bandeja;
       if ('iniciarComPC' in s) { config.iniciarComPC = !!s.iniciarComPC; try { app.setLoginItemSettings({ openAtLogin: config.iniciarComPC, args: ['--escondido'] }); } catch {} }
-      if (s.avisos && typeof s.avisos === 'object') for (const k of ['nivel', 'shiny', 'caiu']) if (k in s.avisos) config.avisos[k] = !!s.avisos[k];
+      if (s.avisos && typeof s.avisos === 'object') for (const k of ['nivel', 'shiny', 'caiu', 'semXp', 'travou']) if (k in s.avisos) config.avisos[k] = !!s.avisos[k];
+      if ('grade' in s) config.grade = !!s.grade;
+      if ('zoomGrade' in s) config.zoomGrade = Math.max(0.4, Math.min(1.25, Number(s.zoomGrade) || 0.67));
+      if (s.vigia && typeof s.vigia === 'object') {
+        if ('semXpMin' in s.vigia) config.vigia.semXpMin = Math.max(0, Math.min(240, s.vigia.semXpMin | 0));
+        if ('reabrirTravada' in s.vigia) config.vigia.reabrirTravada = !!s.vigia.reabrirTravada;
+      }
+      if (s.economia && typeof s.economia === 'object') {
+        for (const k of ['fundoSemSom', 'fundoSemAnimacao']) if (k in s.economia) config.economia[k] = !!s.economia[k];
+        if ('limiteMb' in s.economia) config.economia.limiteMb = Math.max(0, Math.min(16000, s.economia.limiteMb | 0));
+      }
       saveConfig();
+      layout();
     }
     return snapshot();
   });
@@ -364,19 +521,36 @@ function setupIpc() {
 
 // ---------- Início ----------
 app.on('second-instance', showWin);
-app.on('before-quit', () => { quitting = true; });
+app.on('before-quit', () => { quitting = true; diarioSujo = true; saveDiario(); });
+// A conta principal fica sempre em primeiro.
+function fixarPrincipal() {
+  const i = config.accounts.findIndex((a) => a.id === config.principal);
+  if (i > 0) config.accounts.unshift(...config.accounts.splice(i, 1));
+  if (i < 0) config.principal = null;
+}
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 app.whenReady().then(() => {
   config = readJson('pokedeck.json', DEFAULT_CONFIG);
   config.avisos = { ...DEFAULT_CONFIG.avisos, ...(config.avisos || {}) };
   delete config.avisos.recorde; // o aviso de recorde novo saiu na 0.1.1
+  config.vigia = { ...DEFAULT_CONFIG.vigia, ...(config.vigia || {}) };
+  config.economia = { ...DEFAULT_CONFIG.economia, ...(config.economia || {}) };
   if (!Array.isArray(config.accounts) || !config.accounts.length) config.accounts = DEFAULT_CONFIG.accounts.map((a) => ({ ...a }));
   config.accounts = config.accounts.slice(0, MAX_ACCOUNTS);
+  fixarPrincipal();
+  if (config.principal) config.selected = config.principal; // abre na conta principal
   if (!account(config.selected)) config.selected = config.accounts[0].id;
   recordes = readJson('recordes.json', { recordes: {} }).recordes || {};
   migrarRecordes();
+  diario = readJson('diario.json', { dias: {} });
+  if (!diario.dias || typeof diario.dias !== 'object') diario = { dias: {} };
   setupIpc();
   createWindow();
   try { createTray(); } catch {}
   win.on('resize', layout);
+  for (const ev of ['show', 'hide', 'minimize', 'restore']) win.on(ev, aplicarFundoTodas);
+  setInterval(saveDiario, 60000);
+  setInterval(() => { try { vigiarPaginas(); } catch {} }, 30000);
+  setInterval(() => { try { medirMemoria(); } catch {} }, 60000);
+  setTimeout(() => { try { medirMemoria(); } catch {} }, 15000);
 });
