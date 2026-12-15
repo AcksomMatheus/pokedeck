@@ -266,7 +266,7 @@ $('#rec-imp').addEventListener('click', async () => {
 let diario = { dias: {} };
 const diaDe = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const fmtDia = (d) => { const [y, m, dd] = d.split('-').map(Number); return new Date(y, m - 1, dd).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' }); };
-async function carregarDiario() { diario = (await window.deck.invoke('deck:diario')) || { dias: {} }; if (page === 'diario') renderDiario(); }
+async function carregarDiario() { diario = (await window.deck.invoke('deck:diario')) || { dias: {} }; if (page === 'diario') renderDiario(); if (page === 'wrapped') renderWrapped(); }
 function somar(lista) {
   const t = { ms: 0, xp: 0, niveis: 0, locais: {} };
   for (const e of lista) { t.ms += e.ms || 0; t.xp += e.xp || 0; t.niveis += e.niveis || 0; for (const [l, ms] of Object.entries(e.locais || {})) t.locais[l] = (t.locais[l] || 0) + ms; }
@@ -300,14 +300,117 @@ function renderDiario() {
     for (const [id, e] of Object.entries(diario.dias[d])) {
       if (sel.value && id !== sel.value) continue;
       const a = state.accounts.find((x) => x.id === id);
-      linhas.push(`<tr><td>${esc(fmtDia(d))}</td><td>${esc(a ? a.name : e.conta || '—')}</td><td class="num">${fmtHoras(e.ms)}</td><td>${nf(e.xp)}</td><td>${nf(e.niveis)}</td>
+      linhas.push(`<tr><td>${esc(fmtDia(d))}</td><td>${esc(a ? a.name : e.conta || '—')}</td><td class="num">${fmtHoras(e.ms)}</td><td>${nf(e.xp)}</td><td>${nf(e.niveis)}</td><td>${e.shinys ? "✦ " + nf(e.shinys) : "0"}</td>
         <td class="dim">${topLocais(e.locais || {}).map(([l, ms]) => `${esc(l)} (${fmtHoras(ms)})`).join(' · ') || '—'}</td></tr>`);
     }
   }
-  $('#dia-tbl').innerHTML = `<thead><tr><th>Dia</th><th>Conta</th><th>Logada</th><th>XP</th><th>Níveis</th><th>Locais caçados</th></tr></thead><tbody>${
-    linhas.join('') || '<tr><td colspan="6" class="empty">Ainda sem dias guardados. O diário começa a contar quando uma conta está logada no jogo.</td></tr>'}</tbody>`;
+  $('#dia-tbl').innerHTML = `<thead><tr><th>Dia</th><th>Conta</th><th>Logada</th><th>XP</th><th>Níveis</th><th>Shinys</th><th>Locais caçados</th></tr></thead><tbody>${
+    linhas.join('') || '<tr><td colspan="7" class="empty">Ainda sem dias guardados. O diário começa a contar quando uma conta está logada no jogo.</td></tr>'}</tbody>`;
 }
 $('#dia-conta').addEventListener('change', renderDiario);
+
+// ---------- Bom dia ----------
+let bomDia = null, bomDiaNovo = false;
+const saudacao = (t) => { const h = new Date(t).getHours(); return h >= 5 && h < 12 ? 'Bom dia' : h >= 12 && h < 18 ? 'Boa tarde' : 'Boa noite'; };
+const hora = (t) => { const d = new Date(t); const hm = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }); return diaDe(t) === diaDe(Date.now()) ? hm : `${d.toLocaleDateString('pt-BR', { weekday: 'short' })} ${hm}`; };
+function renderBomDia() {
+  const box = $('#bomdia');
+  if (!bomDia) { box.hidden = true; return; }
+  box.hidden = false;
+  const r = bomDia, fora = r.ate - r.de;
+  const contas = r.contas.filter((c) => c.ms > 0 || c.xp > 0 || c.shinys > 0 || c.reconexoes > 0 || c.reaberturas > 0);
+  const t = (k) => r.contas.reduce((s, c) => s + (c[k] || 0), 0);
+  const problemas = (c) => [c.reconexoes ? `caiu e voltou ${c.reconexoes}×` : '', c.reaberturas ? `foi reaberta ${c.reaberturas}×` : ''].filter(Boolean).join(' · ');
+  box.innerHTML = `
+    <div class="bd-head"><div class="grow"><h2>☀ ${saudacao(r.ate)}!</h2>
+      <p class="sub">Enquanto você esteve fora (${esc(hora(r.de))} até ${esc(hora(r.ate))}, ${fmtHoras(fora)}): ${nf(t('xp'))} XP, ${nf(t('niveis'))} ${t('niveis') === 1 ? 'nível' : 'níveis'}${t('shinys') ? ` e ✦ ${nf(t('shinys'))} shiny${t('shinys') > 1 ? 's' : ''}` : ''}.</p></div>
+      <button class="btn${bomDiaNovo ? '' : ' ghost'}" id="bd-ok">${bomDiaNovo ? 'Entendi' : 'Fechar'}</button></div>
+    <div class="bd-contas">${contas.map((c) => `
+      <div class="bd-conta">
+        <b>${state.principal === c.id ? '<span class="estrela on">★</span> ' : ''}${esc(c.nome)}</b>${c.nivel ? `<span class="dim"> · nível ${esc(c.nivel)}</span>` : ''}
+        <div class="bd-nums"><span><small>Caçando</small>${fmtHoras(c.ms)}</span><span><small>XP</small>${nf(c.xp)}</span><span><small>Níveis</small>${c.niveis ? `+${nf(c.niveis)}` : '0'}</span><span><small>Shinys</small>${c.shinys ? `✦ ${nf(c.shinys)}` : '0'}</span></div>
+        ${c.locais.length ? `<small class="dim">${c.locais.map(([l, ms]) => `${esc(l)} (${fmtHoras(ms)})`).join(' · ')}</small>` : ''}
+        ${problemas(c) ? `<small class="bd-alerta">⚠ ${esc(problemas(c))}</small>` : ''}
+        ${!c.logado ? '<small class="bd-alerta">⚠ fora do jogo agora</small>' : ''}
+      </div>`).join('') || '<div class="empty">Nenhuma conta caçou nesse tempo.</div>'}</div>`;
+  $('#bd-ok').addEventListener('click', async () => { if (bomDiaNovo) await window.deck.invoke('deck:bomdia:visto'); bomDiaNovo = false; bomDia = null; renderBomDia(); });
+}
+window.deck.on('deck:bomdia', (r) => { bomDia = r; bomDiaNovo = true; irPara('home'); renderBomDia(); });
+$('#home-bomdia').addEventListener('click', async () => {
+  const r = await window.deck.invoke('deck:bomdia');
+  if (!r) return toast('Ainda não tem Bom dia: ele aparece quando você volta depois de pelo menos 3 h longe.');
+  bomDia = r; bomDiaNovo = false; renderBomDia();
+});
+$('#home-wrapped').addEventListener('click', () => irPara('wrapped'));
+
+// ---------- Wrapped ----------
+function periodo(tipo) {
+  const hoje = new Date(); hoje.setHours(0, 0, 0, 0);
+  if (tipo.startsWith('semana')) {
+    const ini = new Date(hoje); ini.setDate(ini.getDate() - ((ini.getDay() + 6) % 7)); // segunda-feira
+    if (tipo === 'semana-1') ini.setDate(ini.getDate() - 7);
+    const fim = new Date(ini); fim.setDate(fim.getDate() + 6);
+    return { ini, fim, nome: tipo === 'semana' ? 'Esta semana' : 'Semana passada' };
+  }
+  const ini = new Date(hoje.getFullYear(), hoje.getMonth() - (tipo === 'mes-1' ? 1 : 0), 1);
+  const fim = new Date(ini.getFullYear(), ini.getMonth() + 1, 0);
+  return { ini, fim, nome: ((s) => s.charAt(0).toUpperCase() + s.slice(1))(ini.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })) };
+}
+function dadosWrapped(tipo, contaId) {
+  const p = periodo(tipo), di = diaDe(p.ini), df = diaDe(p.fim);
+  const dias = Object.keys(diario.dias).filter((d) => d >= di && d <= df).sort();
+  const porConta = {}, porDia = {};
+  for (const d of dias) for (const [id, e] of Object.entries(diario.dias[d])) {
+    if (contaId && id !== contaId) continue;
+    const c = (porConta[id] ||= { id, nome: (state.accounts.find((a) => a.id === id) || {}).name || e.conta || id, ms: 0, xp: 0, niveis: 0, shinys: 0, locais: {} });
+    c.ms += e.ms || 0; c.xp += e.xp || 0; c.niveis += e.niveis || 0; c.shinys += e.shinys || 0;
+    for (const [l, ms] of Object.entries(e.locais || {})) c.locais[l] = (c.locais[l] || 0) + ms;
+    porDia[d] = (porDia[d] || 0) + (e.xp || 0);
+  }
+  const contas = Object.values(porConta).sort((a, b) => b.xp - a.xp);
+  const tot = somar(contas);
+  tot.shinys = contas.reduce((s, c) => s + c.shinys, 0);
+  const fav = topLocais(tot.locais, 1)[0] || null;
+  const melhorDia = Object.entries(porDia).sort((a, b) => b[1] - a[1])[0] || null;
+  const ini = p.ini.getTime(), fim = p.fim.getTime() + 86400000;
+  const rec = Object.values(recordes).filter((r) => r.quando >= ini && r.quando < fim && (!contaId || r.contaId === contaId)).sort((a, b) => b.xph - a.xph)[0] || null;
+  return { p, contas, tot, fav, melhorDia, rec, dias: dias.length };
+}
+function renderWrapped() {
+  const sel = $('#wr-conta'), filtro = sel.value;
+  sel.innerHTML = `<option value="">Todas as contas</option>${state.accounts.map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}`;
+  sel.value = state.accounts.some((a) => a.id === filtro) ? filtro : '';
+  const w = dadosWrapped($('#wr-periodo').value, sel.value);
+  const quem = sel.value ? esc((state.accounts.find((a) => a.id === sel.value) || {}).name) : `${w.contas.length || state.accounts.length} conta${(w.contas.length || state.accounts.length) > 1 ? 's' : ''}`;
+  const faixa = `${w.p.ini.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} – ${w.p.fim.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}`;
+  const big = (rot, val, cls = '') => `<div class="wr-big ${cls}"><small>${rot}</small><b>${val}</b></div>`;
+  $('#wr-card').innerHTML = !w.dias ? `<div class="wr-top"><span class="ball"></span><div><b>PokeDeck Wrapped</b><small>${esc(w.p.nome)} · ${faixa}</small></div></div><div class="wr-vazio">Ainda não tem dias no diário nesse período. O diário começa a contar quando uma conta está logada no jogo.</div>` : `
+    <div class="wr-top"><span class="ball"></span><div><b>PokeDeck Wrapped</b><small>${esc(w.p.nome)} · ${faixa} · ${quem}</small></div></div>
+    <div class="wr-grid">
+      ${big('Horas caçando', fmtHoras(w.tot.ms))}${big('XP ganho', nf(w.tot.xp), 'ouro')}${big('Níveis', `+${nf(w.tot.niveis)}`)}${big('Shinys', w.tot.shinys ? `✦ ${nf(w.tot.shinys)}` : '0', w.tot.shinys ? 'shiny' : '')}
+    </div>
+    <div class="wr-linhas">
+      ${w.fav ? `<div><small>Local favorito</small><b>${esc(w.fav[0])}</b><span>${fmtHoras(w.fav[1])} caçando</span></div>` : ''}
+      ${w.rec ? `<div><small>Melhor recorde</small><b>${nf(w.rec.xph)} XP/h</b><span>${w.rec.shiny ? '✦ ' : ''}${esc(w.rec.pokemon)} ${esc(w.rec.nivel || '')} em ${esc(w.rec.local)}${!sel.value && nomeConta(w.rec) ? ` · ${esc(nomeConta(w.rec))}` : ''}</span></div>` : ''}
+      ${w.melhorDia && w.melhorDia[1] > 0 ? `<div><small>Dia mais forte</small><b>${esc(fmtDia(w.melhorDia[0]))}</b><span>${nf(w.melhorDia[1])} XP</span></div>` : ''}
+    </div>
+    ${!sel.value && w.contas.length > 1 ? `<table class="wr-tbl"><tr><th>Conta</th><th>Horas</th><th>XP</th><th>Níveis</th><th>Shinys</th></tr>${w.contas.map((c) => `<tr><td>${state.principal === c.id ? '★ ' : ''}${esc(c.nome)}</td><td>${fmtHoras(c.ms)}</td><td>${nf(c.xp)}</td><td>+${nf(c.niveis)}</td><td>${c.shinys ? '✦ ' + nf(c.shinys) : '0'}</td></tr>`).join('')}</table>` : ''}
+    <div class="wr-pe">pokehunt.com.br · feito com o PokeDeck</div>`;
+}
+$('#wr-periodo').addEventListener('change', renderWrapped);
+$('#wr-conta').addEventListener('change', renderWrapped);
+async function imagemWrapped(modo) {
+  const card = $('#wr-card');
+  card.scrollIntoView({ block: 'nearest' });
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  const r = card.getBoundingClientRect();
+  if (r.bottom > window.innerHeight || r.top < 0) toast('A janela está pequena para o cartão inteiro: aumente a janela para a imagem sair completa.');
+  const nome = `pokedeck-wrapped-${$('#wr-periodo').value}-${diaDe(Date.now())}`;
+  const ok = await window.deck.invoke('deck:imagem', { x: r.left, y: r.top, width: r.width, height: r.height }, modo, nome);
+  if (ok) toast(modo === 'copiar' ? 'Imagem copiada. É só colar (Ctrl+V) no Discord ou no WhatsApp.' : 'Imagem salva.');
+}
+$('#wr-salvar').addEventListener('click', () => imagemWrapped('salvar'));
+$('#wr-copiar').addEventListener('click', () => imagemWrapped('copiar'));
 
 // ---------- Ajustes ----------
 function renderAjustes() {
@@ -359,6 +462,8 @@ function render() {
   if (page === 'jogo') { renderTabs(); renderToolbar(); renderGrade(); requestAnimationFrame(syncView); }
   if (page === 'recordes') renderRecordes();
   if (page === 'diario') { renderDiario(); carregarDiario(); }
+  if (page === 'wrapped') { renderWrapped(); carregarDiario(); }
+  if (page === 'home') renderBomDia();
   if (page === 'ajustes' && !document.activeElement?.matches('#ajustes select')) renderAjustes();
 }
 // Leituras chegam a cada 5 s: redesenha só o que mostra números (sem mexer em campo sendo editado).

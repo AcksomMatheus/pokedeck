@@ -5,7 +5,7 @@
 // (a extensão que fizemos, agora embutida) e a leitura que alimenta o Início do app.
 // Com a tela dividida, todas as contas aparecem juntas, cada uma na sua célula.
 // Aqui também ficam o diário (diario.json), o vigia (sem XP, página travada) e a economia (fundo sem som/animação, limite de MB).
-const { app, BrowserWindow, WebContentsView, ipcMain, session, shell, Tray, Menu, Notification, nativeImage, dialog } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, session, shell, Tray, Menu, Notification, nativeImage, dialog, clipboard, ClipboardItem, powerMonitor } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -120,18 +120,63 @@ function saveDiario() {
   writeJson('diario.json', diario);
   diarioSujo = false;
 }
+// Além dos dias, o diário guarda "totais" que só sobem (desde sempre, por conta). O Bom dia é a diferença
+// entre os totais de agora e a "marca" tirada na última vez que você estava olhando o app.
+const entradaDoDia = (a, t = Date.now()) => ((diario.dias[diaDe(t)] ||= {})[a.id] ||= { conta: a.name, ms: 0, xp: 0, niveis: 0, locais: {} });
+const totalDa = (a) => ((diario.totais ||= {})[a.id] ||= { ms: 0, xp: 0, niveis: 0, shinys: 0, reconexoes: 0, reaberturas: 0, locais: {} });
+function somarDiario(a, campo, n = 1, t = Date.now()) {
+  if (!a) return;
+  const e = entradaDoDia(a, t), tot = totalDa(a);
+  e.conta = a.name;
+  e[campo] = (e[campo] || 0) + n;
+  tot[campo] = (tot[campo] || 0) + n;
+  diarioSujo = true;
+}
 function registrarDiario(a, antes, l) {
   if (!antes || !antes.logado || !l.logado) return;
   const dt = Math.min(30000, l.em - antes.em);
   if (!(dt > 0)) return;
-  const dia = (diario.dias[diaDe(l.em)] ||= {});
-  const e = (dia[a.id] ||= { conta: a.name, ms: 0, xp: 0, niveis: 0, locais: {} });
-  e.conta = a.name;
-  e.ms += dt;
-  if (l.local) e.locais[l.local] = (e.locais[l.local] || 0) + dt;
-  if (antes.nivel && l.nivel && Number(l.nivel) > Number(antes.nivel)) e.niveis += Number(l.nivel) - Number(antes.nivel);
-  else if (Number.isFinite(antes.xpFaltam) && Number.isFinite(l.xpFaltam) && antes.xpFaltam > l.xpFaltam) e.xp += antes.xpFaltam - l.xpFaltam;
-  diarioSujo = true;
+  somarDiario(a, 'ms', dt, l.em);
+  if (l.local) {
+    const e = entradaDoDia(a, l.em), tot = totalDa(a);
+    e.locais[l.local] = (e.locais[l.local] || 0) + dt;
+    tot.locais[l.local] = (tot.locais[l.local] || 0) + dt;
+  }
+  if (antes.nivel && l.nivel && Number(l.nivel) > Number(antes.nivel)) somarDiario(a, 'niveis', Number(l.nivel) - Number(antes.nivel), l.em);
+  else if (Number.isFinite(antes.xpFaltam) && Number.isFinite(l.xpFaltam) && antes.xpFaltam > l.xpFaltam) somarDiario(a, 'xp', antes.xpFaltam - l.xpFaltam, l.em);
+}
+
+// ---------- Bom dia: o que cada conta fez enquanto você estava fora ----------
+const LONGE_MS = 3 * 60 * 60 * 1000;   // 3 h sem olhar o app = "estava fora"
+let bomDiaAberto = false;
+const copiaTotais = () => JSON.parse(JSON.stringify(diario.totais || {}));
+function marcarVista() { diario.marca = { em: Date.now(), totais: copiaTotais() }; diarioSujo = true; }
+function montarBomDia() {
+  const m = diario.marca || { em: Date.now(), totais: {} };
+  const contas = config.accounts.map((a) => {
+    const agora = totalDa(a), antes = m.totais[a.id] || {};
+    const d = (k) => Math.max(0, (agora[k] || 0) - (antes[k] || 0));
+    const locais = Object.entries(agora.locais || {}).map(([l, ms]) => [l, ms - ((antes.locais || {})[l] || 0)]).filter(([, ms]) => ms > 60000).sort((x, y) => y[1] - x[1]).slice(0, 3);
+    const l = leituras.get(a.id) || {};
+    return { id: a.id, nome: a.name, ms: d('ms'), xp: d('xp'), niveis: d('niveis'), shinys: d('shinys'), reconexoes: d('reconexoes'), reaberturas: d('reaberturas'), locais, nivel: l.nivel || null, logado: !!l.logado };
+  });
+  return { de: m.em, ate: Date.now(), contas };
+}
+// Você "está olhando" quando a janela está aberta na tela e o PC teve mouse ou teclado nos últimos 2 min.
+// (Só o foco não basta: o app pode ficar a noite toda em primeiro plano com ninguém na frente.)
+function estaOlhando() {
+  if (!win || win.isDestroyed() || !win.isVisible() || win.isMinimized()) return false;
+  try { return powerMonitor.getSystemIdleTime() < 120; } catch { return win.isFocused(); }
+}
+// Chamado quando a janela aparece, quando o PC volta da suspensão ou do bloqueio, e a cada 30 s.
+function verBomDia() {
+  if (bomDiaAberto || !estaOlhando()) return;
+  if (!diario.marca) { marcarVista(); return; }
+  if (Date.now() - diario.marca.em < LONGE_MS) { marcarVista(); return; }
+  const r = montarBomDia();
+  if (!r.contas.some((c) => c.ms >= 10 * 60000)) { marcarVista(); return; } // nada que valha um resumo
+  diario.bomDia = r; diarioSujo = true; bomDiaAberto = true;
+  send('deck:bomdia', r);
 }
 
 // ---------- Janela ----------
@@ -340,6 +385,7 @@ function reabrir(id, motivo, forcar = false, matar = false) {
   if (!forcar && Date.now() - (reabertaEm.get(id) || 0) < 5 * 60 * 1000) return; // no máximo uma vez a cada 5 min
   reabertaEm.set(id, Date.now());
   travadaDesde.delete(id);
+  if (!matar) somarDiario(a, 'reaberturas'); // com "matar", conta quando a página voltar (render-process-gone)
   // Página travada não obedece a um loadURL: fecha o processo dela e o render-process-gone reabre.
   if (matar) { motivoQueda.set(id, motivo); try { v.webContents.forcefullyCrashRenderer(); return; } catch { motivoQueda.delete(id); } }
   v.webContents.loadURL(GAME);
@@ -422,9 +468,11 @@ function onRecorde(id, r) {
 // (O cartão dourado que o servidor mostra quando OUTRA pessoa pega um shiny não conta.)
 function onShiny(id, s) {
   const a = account(id);
-  if (!a || !s || !config.avisos.shiny) return;
+  if (!a || !s) return;
   const nome = String(s.nome || '').trim().slice(0, 40);
   const qtd = Math.max(1, Math.min(99, s.qtd | 0));
+  somarDiario(a, 'shinys', qtd);
+  if (!config.avisos.shiny) return;
   const oque = nome ? `um ${nome} shiny` : qtd > 1 ? `${qtd} shinys` : 'um shiny';
   notify(`✦ ${a.name} capturou ${oque}!`, s.local ? `Em ${String(s.local).slice(0, 80)}.` : 'Confira na conta.');
 }
@@ -443,6 +491,7 @@ function setupIpc() {
     const id = idOfSender(e.sender), a = account(id);
     // Logo depois de abrir o app o jogo sempre mostra o "Continuar": entrar aí não é queda, não avisa.
     if (Date.now() - (carregouEm.get(id) || 0) < 90000) return;
+    somarDiario(a, 'reconexoes');
     if (a && config.avisos.travou) notify(`${a.name} voltou pro jogo`, 'A conexão tinha caído; o PokeDeck clicou em "Jogar grátis" e "Continuar".');
   });
   ipcMain.on('game:precisaLogin', (e) => {
@@ -461,7 +510,25 @@ function setupIpc() {
     layout();
     return true;
   });
-  ipcMain.handle('deck:diario', () => diario);
+  ipcMain.handle('deck:diario', () => ({ dias: diario.dias }));
+  ipcMain.handle('deck:bomdia', () => diario.bomDia || null);
+  ipcMain.handle('deck:bomdia:visto', () => { bomDiaAberto = false; marcarVista(); saveDiario(); return true; });
+  // Imagem do cartão (Wrapped): um recorte da própria tela do app, salvo em PNG ou copiado.
+  ipcMain.handle('deck:imagem', async (_e, rect, modo, nome) => {
+    const r = retangulo(rect);
+    if (!r || !win) return false;
+    const img = await win.webContents.capturePage(r);
+    if (modo === 'copiar') {
+      // Electron novo: clipboard.write([ClipboardItem]) com o PNG; o antigo tinha writeImage.
+      if (clipboard.writeImage) clipboard.writeImage(img);
+      else await clipboard.write([new ClipboardItem({ 'image/png': new Blob([img.toPNG()], { type: 'image/png' }) })]);
+      return true;
+    }
+    const s = await dialog.showSaveDialog(win, { title: 'Salvar imagem', defaultPath: path.join(app.getPath('pictures'), String(nome || 'pokedeck-wrapped').replace(/[^\w.-]+/g, '-') + '.png'), filters: [{ name: 'Imagem PNG', extensions: ['png'] }] });
+    if (s.canceled || !s.filePath) return false;
+    fs.writeFileSync(s.filePath, img.toPNG());
+    return true;
+  });
   ipcMain.handle('deck:principal', (_e, id) => {
     config.principal = config.principal === id || !account(id) ? null : id;
     fixarPrincipal(); saveConfig();
@@ -587,6 +654,10 @@ app.whenReady().then(() => {
   try { createTray(); } catch {}
   win.on('resize', layout);
   for (const ev of ['show', 'hide', 'minimize', 'restore']) win.on(ev, aplicarFundoTodas);
+  const bomDiaJa = () => setTimeout(() => { try { verBomDia(); } catch {} }, 1500);
+  for (const ev of ['focus', 'show', 'restore']) win.on(ev, bomDiaJa);
+  for (const ev of ['resume', 'unlock-screen']) powerMonitor.on(ev, bomDiaJa);
+  setInterval(() => { try { verBomDia(); } catch {} }, 30000);
   setInterval(saveDiario, 60000);
   setInterval(() => { try { vigiarPaginas(); } catch {} }, 30000);
   setInterval(() => { try { medirMemoria(); } catch {} }, 60000);

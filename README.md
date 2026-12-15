@@ -11,7 +11,9 @@ App de PC (Windows e Linux) para o **Pokehunt**: suas contas do jogo num lugar s
 - **Avisos do Windows:** subiu de nível, shiny capturado (só os das suas contas, pelo contador ✦ da sessão e pela aba Sistema do chat), conta sem ganhar XP, conta reaberta e conta que saiu do jogo.
 - **Tela dividida:** todas as contas ao mesmo tempo (2 lado a lado, 3 ou 4 em grade), com zoom próprio. Alterna com o modo de uma conta por vez.
 - **Conta principal (★):** fica sempre em primeiro e é a que abre selecionada. As outras abas mudam de ordem arrastando.
-- **Diário:** horas logadas por conta (hoje, na semana e agora), XP, níveis ganhos e locais caçados, dia a dia (últimos 90 dias, em `diario.json`).
+- **Diário:** horas logadas por conta (hoje, na semana e agora), XP, níveis ganhos, shinys e locais caçados, dia a dia (últimos 90 dias, em `diario.json`).
+- **Bom dia:** quando você volta pro PC depois de pelo menos 3 h longe, o Início mostra o que cada conta fez nesse tempo: horas caçando, XP, níveis, shinys, locais e se alguma caiu e voltou. O botão ☀ Bom dia abre o último de novo.
+- **Wrapped:** o resumo da semana ou do mês (no total ou por conta): horas, XP, níveis, shinys, local favorito, melhor recorde e o dia mais forte, num cartão que dá para salvar como PNG ou copiar e colar no Discord ou no WhatsApp.
 - **Vigia:** avisa a conta que está caçando sem ganhar XP há X min, reabre sozinho a página que travou ou fechou e volta pro jogo quando a conexão cai ("Jogar grátis" → "Continuar").
 - **Economia:** contas que não estão na tela ficam sem som e sem animações; dá para reabrir sozinha a conta que passar de X MB.
 - **Bandeja e abrir com o Windows:** fechar a janela esconde na bandeja; dá para abrir escondido junto com o PC.
