@@ -187,3 +187,4 @@ body.com-upd #pages { top: 44px; }
 .modos .tab-modo { padding: 5px 10px; border-radius: 7px; }
 .modos .tab-modo.on { background: var(--s3); color: var(--brand-2); }
 .cel.pequena .cel-cab .dim { display: none; }   /* nas pequenas, só nome, ⏱ e botões */
+.icon-btn.on { background: rgba(255,203,61,.18); box-shadow: inset 0 0 0 1px rgba(255,203,61,.55); }

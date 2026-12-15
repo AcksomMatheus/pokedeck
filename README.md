@@ -20,6 +20,7 @@ Pegue o **PokeDeck-Setup.exe** na [última versão](https://github.com/AcksomMat
 - **Bom dia:** quando você volta pro PC depois de pelo menos 3 h longe, o Início mostra o que cada conta fez nesse tempo: horas caçando, XP, níveis, shinys, locais e se alguma caiu e voltou. O botão ☀ Bom dia abre o último de novo.
 - **Wrapped:** o resumo da semana ou do mês (no total ou por conta): horas, XP, níveis, shinys, local favorito, melhor recorde e o dia mais forte, num cartão que dá para salvar como PNG ou copiar e colar no Discord ou no WhatsApp.
 - **Vigia:** avisa a conta que está caçando sem ganhar XP há X min, reabre sozinho a página que travou ou fechou e volta pro jogo quando a conexão cai ("Jogar grátis" → "Continuar").
+- **🔋 Economia de energia:** por conta (botão 🔋) ou sozinha nas contas que estão no fundo (Ajustes). A página do jogo mostra só a Equipe, a Esta Sessão e a caçada, centralizadas num fundo escuro, sem o mapa e com o desenho do jogo bem mais lento. A caçada continua normal; desligando, tudo volta como estava.
 - **Economia:** contas que não estão na tela ficam sem som e sem animações; dá para reabrir sozinha a conta que passar de X MB.
 - **Atualização automática:** procura versão nova ao abrir e a cada 2 h (Ajustes › Procurar atualização).
 - **Bandeja e abrir com o Windows:** fechar a janela esconde na bandeja; dá para abrir escondido junto com o PC.

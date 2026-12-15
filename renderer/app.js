@@ -78,12 +78,14 @@ function renderGrade() {
       <div class="cel-cab"><i class="dot ${cls === 'ok' ? 'ok' : cls === 'bad' ? 'bad' : ''}"></i>${state.principal === a.id ? '<span class="estrela on">★</span>' : ''}
         <b>${esc(a.name)}</b><span class="dim">${l.nivel ? `Nv ${esc(l.nivel)}` : ''}${l.local ? ` · ${esc(l.local)}` : ''}</span>
         <span class="t-eta">${l.eta ? `⏱${l.etaAprox ? '~' : ''}${esc(l.eta)}` : ''}</span>
+        <button class="icon-btn mini${a.eco ? ' on' : ''}" data-eco="${esc(a.id)}" title="${a.eco ? 'Desligar a Economia de energia' : 'Economia de energia: só Equipe, Esta Sessão e a caçada'}">🔋</button>
         <button class="icon-btn mini" data-mute="${esc(a.id)}" title="${a.muted ? 'Ligar o som' : 'Tirar o som'}">${a.muted ? '🔇' : '🔊'}</button>
         ${emDestaque() && !grande ? `<button class="icon-btn mini" data-grande="${esc(a.id)}" title="Pôr esta conta no lugar grande">⇱</button>` : ''}<button class="icon-btn mini" data-so="${esc(a.id)}" title="Ver só esta conta">⤢</button></div>
     </div>`;
   }).join('');
   area.querySelectorAll('[data-so]').forEach((b) => b.addEventListener('click', async () => { await window.deck.invoke('deck:select', b.dataset.so); act('deck:settings', { grade: false }); }));
   area.querySelectorAll('[data-grande]').forEach((b) => b.addEventListener('click', () => act('deck:destaque', b.dataset.grande)));
+  area.querySelectorAll('[data-eco]').forEach((b) => b.addEventListener('click', () => { const a = state.accounts.find((x) => x.id === b.dataset.eco); if (a) act('deck:eco', a.id, !a.eco); }));
   area.querySelectorAll('[data-mute]').forEach((b) => b.addEventListener('click', () => { const a = state.accounts.find((x) => x.id === b.dataset.mute); if (a) act('deck:mute', a.id, !a.muted); }));
 }
 new ResizeObserver(() => { if (page === 'jogo') renderGrade(); syncView(); }).observe($('#game-area'));
@@ -224,6 +226,7 @@ function renderToolbar() {
     <span class="grow" id="tb-info">${esc(info)}</span>
     <button class="icon-btn estrela${principal ? ' on' : ''}" id="tb-star" title="${principal ? 'Deixar de ser a conta principal' : 'Marcar como conta principal: fica em primeiro e abre selecionada'}">${principal ? '★' : '☆'}</button>
     <select id="tb-zoom" title="Zoom da página">${opcoesZoom(a.zoom)}</select>
+    <button class="icon-btn${a.eco ? ' on' : ''}" id="tb-eco" title="${a.eco ? 'Desligar a Economia de energia (volta o jogo inteiro)' : 'Economia de energia: mostra só Equipe, Esta Sessão e a caçada, sem o mapa, e gasta menos o PC'}">🔋</button>
     <button class="icon-btn" id="tb-mute" title="${a.muted ? 'Ligar o som' : 'Tirar o som'}">${a.muted ? '🔇' : '🔊'}</button>
     <button class="icon-btn" id="tb-reload" title="Recarregar a conta">⟳</button>
     <button class="btn ghost sm" id="tb-rename">Renomear</button>
@@ -231,6 +234,7 @@ function renderToolbar() {
   $('#tb-star').onclick = () => act('deck:principal', a.id);
   $('#tb-zoom').onchange = (e) => act('deck:zoom', a.id, Number(e.target.value));
   $('#tb-mute').onclick = () => act('deck:mute', a.id, !a.muted);
+  $('#tb-eco').onclick = () => act('deck:eco', a.id, !a.eco);
   $('#tb-reload').onclick = () => { act('deck:reload', a.id); toast('Recarregando...'); };
   $('#tb-remove').onclick = () => act('deck:remove', a.id);
   $('#tb-rename').onclick = () => {
@@ -486,6 +490,7 @@ function renderAjustes() {
     sw('aj-travou', state.avisos.travou, 'Avisar quando reabrir uma conta', 'Uma notificação dizendo qual conta foi reaberta e por quê.'),
     '<h2 class="sec">Economia</h2>',
     sw('aj-fsom', state.economia.fundoSemSom, 'Contas no fundo sem som', 'Só toca o som da conta que está na tela. As outras continuam caçando.'),
+    sw('aj-ecofundo', state.economia.ecoFundo, '🔋 Economia de energia nas contas no fundo', 'As contas que não estão na tela ficam só com Equipe, Esta Sessão e a caçada, sem o mapa. A caçada continua normal. Em cada conta também dá pra ligar pelo botão 🔋.'),
     sw('aj-fanim', state.economia.fundoSemAnimacao, 'Contas no fundo sem animações', 'Desliga as animações das páginas que não estão na tela, para gastar menos o PC.'),
     sel('aj-mb', state.economia.limiteMb, [[0, 'Desligado'], [800, '800 MB'], [1000, '1 GB'], [1500, '1,5 GB'], [2000, '2 GB'], [3000, '3 GB']], 'Reabrir a conta que passar de', `A conta que usar mais memória que isso é reaberta sozinha. Agora: ${state.accounts.map((a) => `${esc(a.name)} ${a.memMb ? nf(a.memMb) + ' MB' : '—'}`).join(' · ')}.`),
     '<h2 class="sec">Outros</h2>',
@@ -504,6 +509,7 @@ function renderAjustes() {
   on('#aj-trava', (v) => act('deck:settings', { vigia: { reabrirTravada: v } }));
   on('#aj-travou', (v) => act('deck:settings', { avisos: { travou: v } }));
   on('#aj-fsom', (v) => act('deck:settings', { economia: { fundoSemSom: v } }));
+  on('#aj-ecofundo', (v) => act('deck:settings', { economia: { ecoFundo: v } }));
   on('#aj-fanim', (v) => act('deck:settings', { economia: { fundoSemAnimacao: v } }));
   $('#aj-semxp').addEventListener('change', (e) => act('deck:settings', { vigia: { semXpMin: Number(e.target.value) }, avisos: { semXp: Number(e.target.value) > 0 } }));
   $('#aj-mb').addEventListener('change', (e) => act('deck:settings', { economia: { limiteMb: Number(e.target.value) } }));

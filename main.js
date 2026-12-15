@@ -46,7 +46,24 @@ const CHROME_UA = ORIGINAL_UA.replace(/ (Electron|pokedeck|PokeDeck)\/\S+/g, '')
 const dataFile = (n) => path.join(app.getPath('userData'), n);
 // O BOM do começo (de arquivo salvo pelo Bloco de Notas ou pelo PowerShell) não pode zerar os ajustes.
 function readJson(n, def) { try { return { ...def, ...JSON.parse(fs.readFileSync(dataFile(n), 'utf8').replace(/^﻿/, '')) }; } catch { return { ...def }; } }
-function writeJson(n, obj) { try { fs.mkdirSync(app.getPath('userData'), { recursive: true }); fs.writeFileSync(dataFile(n), JSON.stringify(obj, null, 2)); } catch {} }
+// Grava num .tmp e troca pelo arquivo (não corrompe se o PC desligar no meio). Se falhar, anota em erros.log.
+const errosSalvar = new Map();
+function writeJson(n, obj) {
+  try {
+    fs.mkdirSync(app.getPath('userData'), { recursive: true });
+    const txt = JSON.stringify(obj, null, 2);
+    const tmp = dataFile(n) + '.tmp';
+    fs.writeFileSync(tmp, txt);
+    fs.renameSync(tmp, dataFile(n));
+    errosSalvar.delete(n);
+  } catch (e) {
+    const msg = String((e && e.stack) || e).split('\n').slice(0, 3).join(' | ');
+    if (errosSalvar.get(n) !== msg) {
+      errosSalvar.set(n, msg);
+      try { fs.appendFileSync(dataFile('erros.log'), `${new Date().toISOString()} não consegui salvar ${n}: ${msg}\n`); } catch {}
+    }
+  }
+}
 
 const DEFAULT_CONFIG = {
   accounts: [{ id: 'a1', name: 'Conta 1', muted: true, zoom: 1 }],
@@ -59,7 +76,7 @@ const DEFAULT_CONFIG = {
   zoomGrade: 0.67,        // zoom das contas na tela dividida
   gradeModo: 'igual',     // tela dividida: 'igual' (grade) ou 'destaque' (uma grande e as outras no canto)
   vigia: { semXpMin: 10, reabrirTravada: true, reconectar: true }, // semXpMin 0 = desligado
-  economia: { fundoSemSom: true, fundoSemAnimacao: true, limiteMb: 0 }, // limiteMb 0 = desligado
+  economia: { fundoSemSom: true, fundoSemAnimacao: true, limiteMb: 0, ecoFundo: false }, // ecoFundo: Economia de energia nas contas que não estão na tela // limiteMb 0 = desligado
   janela: null,
 };
 let config;
@@ -323,7 +340,7 @@ function openAccount(a) {
     semAnimacao.delete(a.id); // a página nova não tem mais o CSS de antes
     aplicarFundo(a.id);
   });
-  wc.on('did-start-loading', () => { carregouEm.set(a.id, Date.now()); });
+  wc.on('did-start-loading', () => { carregouEm.set(a.id, Date.now()); ecoCss.delete(a.id); semAnimacao.delete(a.id); }); // página nova: o CSS inserido sumiu
   wc.on('did-finish-load', () => { aplicarFundo(a.id); });
   wc.on('render-process-gone', () => {
     const motivo = motivoQueda.get(a.id) || 'a página da conta fechou sozinha';
@@ -373,6 +390,57 @@ function layout() {
 // ---------- Economia: contas no fundo sem som e sem animações ----------
 const NO_ANIM_CSS = '*, *::before, *::after { animation: none !important; transition: none !important; }';
 const semAnimacao = new Map(); // id -> chave do CSS inserido
+
+// ---------- Economia de energia (🔋) ----------
+// Mostra só Equipe, Esta Sessão e a caçada (game/eco.css), some com o mapa e deixa o laço de desenho do jogo
+// a 2 quadros por segundo. A caçada continua no servidor; ao desligar, o CSS sai e o desenho volta ao normal.
+const ECO_CSS = fs.readFileSync(path.join(__dirname, 'game', 'eco.css'), 'utf8');
+const ecoCss = new Map(); // id -> chave do CSS inserido (null enquanto insere)
+const ECO_JS = (on) => `(() => {
+  if (!window.__phxEco) {
+    const raf = window.requestAnimationFrame.bind(window), caf = window.cancelAnimationFrame.bind(window);
+    const pend = new Map(); let seq = 0;
+    const st = window.__phxEco = { on: false, raf, caf };
+    window.requestAnimationFrame = function (cb) {
+      if (!st.on) return raf(cb);
+      const id = --seq;  // ids negativos: não se confundem com os do navegador
+      pend.set(id, { t: setTimeout(() => { const p = pend.get(id); if (p) p.r = raf((ts) => { pend.delete(id); cb(ts); }); }, 500) });
+      return id;
+    };
+    window.cancelAnimationFrame = function (id) {
+      if (id < 0) { const p = pend.get(id); if (p) { clearTimeout(p.t); if (p.r) caf(p.r); pend.delete(id); } return; }
+      return caf(id);
+    };
+  }
+  window.__phxEco.on = ${on ? 'true' : 'false'};
+  document.documentElement.classList.toggle('phx-eco', ${on ? 'true' : 'false'});
+  if (!${on ? 'true' : 'false'}) for (const k of ['--eco-topo', '--eco-meio', '--eco-equipe']) document.documentElement.style.removeProperty(k);
+  const nome = document.querySelector('.header-character-name');
+  const linha = nome && (nome.closest('.pm-top > *, .header-character, .pm-trainer, header') || nome.parentElement);
+  document.querySelectorAll('.phx-eco-treinador').forEach((el) => { if (el !== linha || !${on ? 'true' : 'false'}) el.classList.remove('phx-eco-treinador'); });
+  if (${on ? 'true' : 'false'} && linha) linha.classList.add('phx-eco-treinador');
+  return true;
+})()`;
+const querEco = (a, visivel) => !!a.eco || (!!config.economia.ecoFundo && !visivel);
+function aplicarEco(id, quer) {
+  const v = views.get(id);
+  if (!v || v.webContents.isDestroyed()) return;
+  const wc = v.webContents;
+  if (!isGame(wc.getURL())) quer = false;
+  const tem = ecoCss.has(id);
+  if (quer && !tem) {
+    ecoCss.set(id, null);
+    wc.insertCSS(ECO_CSS).then((k) => { if (ecoCss.has(id)) ecoCss.set(id, k); else wc.removeInsertedCSS(k).catch(() => {}); }).catch(() => ecoCss.delete(id));
+    wc.executeJavaScript(ECO_JS(true)).catch(() => {});
+  } else if (!quer && tem) {
+    const k = ecoCss.get(id);
+    ecoCss.delete(id);
+    if (k) wc.removeInsertedCSS(k).catch(() => {});
+    wc.executeJavaScript(ECO_JS(false)).catch(() => {});
+  } else if (quer) {
+    wc.executeJavaScript(ECO_JS(true)).catch(() => {}); // a linha do treinador pode ter aparecido agora
+  }
+}
 // Conta grande do modo destaque: a que você pôs lá agora, senão a principal (★), senão a selecionada.
 let destaqueTemp = null;
 const destaqueId = () => (account(destaqueTemp) && destaqueTemp) || (account(config.principal) && config.principal) || config.selected;
@@ -384,6 +452,7 @@ function aplicarFundo(id) {
   // No modo destaque, a conta grande usa o zoom dela; as pequenas, o zoom da tela dividida.
   const zoom = config.grade && gameVisible && !(config.gradeModo === 'destaque' && id === destaqueId()) ? config.zoomGrade : a.zoom || 1;
   if (Math.abs(wc.getZoomFactor() - zoom) > 0.001) wc.setZoomFactor(zoom);
+  aplicarEco(id, querEco(a, visivel));
   const quer = config.economia.fundoSemAnimacao && !visivel && isGame(wc.getURL());
   if (quer && !semAnimacao.has(id)) {
     semAnimacao.set(id, null);
@@ -581,7 +650,7 @@ function setupIpc() {
     if (r.response !== 0) return snapshot();
     closeAccount(id);
     config.accounts = config.accounts.filter((x) => x.id !== id);
-    memoria.delete(id); logadoDesde.delete(id); semAnimacao.delete(id);
+    memoria.delete(id); logadoDesde.delete(id); semAnimacao.delete(id); ecoCss.delete(id);
     fixarPrincipal();
     if (config.selected === id) config.selected = config.accounts[0] ? config.accounts[0].id : null;
     saveConfig();
@@ -590,6 +659,7 @@ function setupIpc() {
     return snapshot();
   });
   ipcMain.handle('deck:rename', (_e, id, name) => { const a = account(id); if (a && String(name || '').trim()) { a.name = String(name).trim().slice(0, 24); a.autoNome = false; saveConfig(); renomearRecordes(a); } return snapshot(); });
+  ipcMain.handle('deck:eco', (_e, id, on) => { const a = account(id); if (a) { a.eco = !!on; saveConfig(); aplicarFundo(id); } return snapshot(); });
   ipcMain.handle('deck:mute', (_e, id, muted) => { const a = account(id); if (a) { a.muted = !!muted; saveConfig(); aplicarFundo(id); } return snapshot(); });
   ipcMain.handle('deck:zoom', (_e, id, z) => { const a = account(id); if (a) { a.zoom = Math.max(0.5, Math.min(1.5, Number(z) || 1)); saveConfig(); aplicarFundo(id); } return snapshot(); });
   ipcMain.handle('deck:reload', (_e, id) => { const v = views.get(id); if (v) v.webContents.loadURL(GAME); return snapshot(); });
@@ -612,7 +682,7 @@ function setupIpc() {
         if ('reconectar' in s.vigia) config.vigia.reconectar = !!s.vigia.reconectar;
       }
       if (s.economia && typeof s.economia === 'object') {
-        for (const k of ['fundoSemSom', 'fundoSemAnimacao']) if (k in s.economia) config.economia[k] = !!s.economia[k];
+        for (const k of ['fundoSemSom', 'fundoSemAnimacao', 'ecoFundo']) if (k in s.economia) config.economia[k] = !!s.economia[k];
         if ('limiteMb' in s.economia) config.economia.limiteMb = Math.max(0, Math.min(16000, s.economia.limiteMb | 0));
       }
       saveConfig();

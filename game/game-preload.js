@@ -325,6 +325,22 @@ const { ipcRenderer } = require('electron');
     avisarShiny({ qtd, nome: c ? c.nome : '', img: c ? c.img : '' });
   }
 
+  // ---------- 2b') Economia de energia: encaixe dos painéis ----------
+  // O PokeDeck liga a classe phx-eco (e o CSS game/eco.css). Aqui só medimos as alturas, que mudam de conta
+  // pra conta, e passamos pro CSS: a Equipe e a Esta Sessão começam logo abaixo da caçada.
+  function encaixarEco() {
+    const html = document.documentElement;
+    if (!html.classList.contains('phx-eco')) return;
+    const caca = document.querySelector('.pm-now'), equipe = document.querySelector('.pm-team');
+    const cab = document.querySelector('.header-character');
+    if (cab && !cab.classList.contains('phx-eco-treinador')) cab.classList.add('phx-eco-treinador');
+    const topoCaca = cab ? Math.round(cab.getBoundingClientRect().bottom + 12) : 12;
+    const meio = caca ? Math.round(topoCaca + caca.getBoundingClientRect().height + 14) : topoCaca;
+    const altEquipe = equipe ? Math.round(equipe.scrollHeight) : 360;
+    const v = (k, val) => { if (html.style.getPropertyValue(k) !== val) html.style.setProperty(k, val); };
+    v('--eco-topo', topoCaca + 'px'); v('--eco-meio', meio + 'px'); v('--eco-equipe', Math.min(altEquipe, 600) + 'px');
+  }
+
   // ---------- 2c) Voltar pro jogo sozinho ----------
   // Quando a conexão cai, o Pokehunt volta para a página inicial; para entrar de novo basta clicar em
   // "Jogar grátis" (lá em cima) e depois em "Continuar". O PokeDeck faz esses dois cliques, e só eles:
@@ -387,6 +403,7 @@ const { ipcRenderer } = require('electron');
     setInterval(() => { voltarProJogo().catch(() => {}); }, 2000);
     setInterval(() => { if (!carregado) return; try { registrar(); mostrarNosCartoes(); mostrarNaSessao(); } catch {} }, 2000);
     setInterval(() => { try { enviarLeitura(); } catch {} }, 5000);
+    setInterval(() => { try { encaixarEco(); } catch {} }, 1000);
     setTimeout(() => { try { enviarLeitura(); } catch {} }, 1500);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciar, { once: true });
