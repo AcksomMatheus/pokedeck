@@ -181,3 +181,9 @@ input:focus, select:focus { border-color: var(--accent); }
 .upd .btn { padding: 5px 12px; }
 body.com-upd #pages { top: 44px; }
 .upd[hidden] { display: none; }
+
+/* 0.4.2: modos da tela (Uma conta / Dividir tela / Destaque) */
+.modos { display: flex; gap: 2px; background: var(--s2); border-radius: 9px; padding: 2px; }
+.modos .tab-modo { padding: 5px 10px; border-radius: 7px; }
+.modos .tab-modo.on { background: var(--s3); color: var(--brand-2); }
+.cel.pequena .cel-cab .dim { display: none; }   /* nas pequenas, só nome, ⏱ e botões */

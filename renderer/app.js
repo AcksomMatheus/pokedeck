@@ -38,8 +38,17 @@ document.querySelectorAll('.nav[data-page]').forEach((b) => b.addEventListener('
 // Na tela dividida, cada conta ganha uma célula: uma faixa com o nome (desenhada aqui) e o jogo logo abaixo.
 const CAB = 30, GAP = 6;
 const emGrade = () => !!(state && state.grade && state.accounts.length > 1);
+const emDestaque = () => emGrade() && state.gradeModo === 'destaque';
 function celulas(r) {
   const n = state.accounts.length;
+  if (emDestaque()) {
+    // A conta em destaque ocupa ~75% da largura e a altura toda; as outras ficam empilhadas na coluna da direita.
+    const grande = state.accounts.find((a) => a.id === state.destaque) || state.accounts[0];
+    const outras = state.accounts.filter((a) => a !== grande);
+    const wG = Math.round((r.width - GAP) * 0.75), wP = r.width - GAP - wG;
+    const hP = (r.height - GAP * (outras.length - 1)) / outras.length;
+    return [{ a: grande, x: 0, y: 0, w: wG, h: r.height, grande: true }, ...outras.map((a, i) => ({ a, x: wG + GAP, y: i * (hP + GAP), w: wP, h: hP }))];
+  }
   const cols = n <= 2 ? n : n === 3 ? (r.width >= 1500 ? 3 : 2) : 2;
   const rows = Math.ceil(n / cols);
   const w = (r.width - GAP * (cols - 1)) / cols, h = (r.height - GAP * (rows - 1)) / rows;
@@ -62,18 +71,19 @@ function renderGrade() {
   if (!emGrade()) { if (area.dataset.modo !== 'uma') { area.dataset.modo = 'uma'; area.innerHTML = '<p class="dim">Carregando o jogo...</p>'; } return; }
   area.dataset.modo = 'grade';
   const r = area.getBoundingClientRect();
-  area.innerHTML = celulas(r).map(({ a, x, y, w, h }) => {
+  area.innerHTML = celulas(r).map(({ a, x, y, w, h, grande }) => {
     const l = a.leitura || {};
     const [cls] = statusConta(a.leitura);
-    return `<div class="cel" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px">
+    return `<div class="cel${emDestaque() && !grande ? ' pequena' : ''}" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px">
       <div class="cel-cab"><i class="dot ${cls === 'ok' ? 'ok' : cls === 'bad' ? 'bad' : ''}"></i>${state.principal === a.id ? '<span class="estrela on">★</span>' : ''}
         <b>${esc(a.name)}</b><span class="dim">${l.nivel ? `Nv ${esc(l.nivel)}` : ''}${l.local ? ` · ${esc(l.local)}` : ''}</span>
         <span class="t-eta">${l.eta ? `⏱${l.etaAprox ? '~' : ''}${esc(l.eta)}` : ''}</span>
         <button class="icon-btn mini" data-mute="${esc(a.id)}" title="${a.muted ? 'Ligar o som' : 'Tirar o som'}">${a.muted ? '🔇' : '🔊'}</button>
-        <button class="icon-btn mini" data-so="${esc(a.id)}" title="Ver só esta conta">⤢</button></div>
+        ${emDestaque() && !grande ? `<button class="icon-btn mini" data-grande="${esc(a.id)}" title="Pôr esta conta no lugar grande">⇱</button>` : ''}<button class="icon-btn mini" data-so="${esc(a.id)}" title="Ver só esta conta">⤢</button></div>
     </div>`;
   }).join('');
   area.querySelectorAll('[data-so]').forEach((b) => b.addEventListener('click', async () => { await window.deck.invoke('deck:select', b.dataset.so); act('deck:settings', { grade: false }); }));
+  area.querySelectorAll('[data-grande]').forEach((b) => b.addEventListener('click', () => act('deck:destaque', b.dataset.grande)));
   area.querySelectorAll('[data-mute]').forEach((b) => b.addEventListener('click', () => { const a = state.accounts.find((x) => x.id === b.dataset.mute); if (a) act('deck:mute', a.id, !a.muted); }));
 }
 new ResizeObserver(() => { if (page === 'jogo') renderGrade(); syncView(); }).observe($('#game-area'));
@@ -159,13 +169,15 @@ function renderTabs() {
     const l = a.leitura;
     const [cls] = statusConta(l);
     const principal = state.principal === a.id;
-    return `<button class="tab${!grade && a.id === state.selected ? ' on' : ''}${principal ? ' principal' : ''}" data-id="${esc(a.id)}" draggable="${principal ? 'false' : 'true'}" title="${esc(a.name)}${principal ? ' (principal)' : ' · arraste para mudar a ordem'}"><i class="dot ${cls === 'ok' ? 'ok' : cls === 'bad' ? 'bad' : ''}"></i>${principal ? '<span class="estrela on">★</span>' : ''}<span>${esc(a.name)}</span>${l && l.eta ? `<span class="t-eta">⏱${l.etaAprox ? '~' : ''}${esc(l.eta)}</span>` : ''}</button>`;
+    return `<button class="tab${(!grade && a.id === state.selected) || (emDestaque() && a.id === state.destaque) ? ' on' : ''}${principal ? ' principal' : ''}" data-id="${esc(a.id)}" draggable="${principal ? 'false' : 'true'}" title="${esc(a.name)}${principal ? ' (principal)' : ' · arraste para mudar a ordem'}"><i class="dot ${cls === 'ok' ? 'ok' : cls === 'bad' ? 'bad' : ''}"></i>${principal ? '<span class="estrela on">★</span>' : ''}<span>${esc(a.name)}</span>${l && l.eta ? `<span class="t-eta">⏱${l.etaAprox ? '~' : ''}${esc(l.eta)}</span>` : ''}</button>`;
   }).join('');
   const add = state.accounts.length < state.max ? '<button class="tab tab-add" id="tab-add" title="Adicionar conta">+ Conta</button>' : '';
-  const div = state.accounts.length > 1 ? `<span class="tabs-fill"></span><button class="tab tab-grade${grade ? ' on' : ''}" id="tab-grade" title="${grade ? 'Voltar para uma conta por vez' : 'Mostrar todas as contas ao mesmo tempo'}">▦ ${grade ? 'Uma por vez' : 'Dividir tela'}</button>` : '';
+  const modo = !grade ? 'uma' : emDestaque() ? 'destaque' : 'igual';
+  const bm = (m, txt, dica) => `<button class="tab tab-modo${modo === m ? ' on' : ''}" data-modo="${m}" title="${dica}">${txt}</button>`;
+  const div = state.accounts.length > 1 ? `<span class="tabs-fill"></span><span class="modos" id="tab-grade">${bm('uma', '▢ Uma conta', 'Uma conta por vez')}${bm('igual', '▦ Dividir tela', 'Todas as contas do mesmo tamanho')}${bm('destaque', '◧ Destaque', 'A conta principal (★) grande e as outras no canto. Clique numa conta pequena para pôr ela no lugar grande.')}</span>` : '';
   $('#tabs').innerHTML = tabs + add + div;
   $('#tabs').querySelectorAll('.tab[data-id]').forEach((b) => {
-    b.addEventListener('click', async () => { if (emGrade()) { await window.deck.invoke('deck:select', b.dataset.id); act('deck:settings', { grade: false }); } else act('deck:select', b.dataset.id); });
+    b.addEventListener('click', async () => { if (emDestaque()) return act('deck:destaque', b.dataset.id); if (emGrade()) { await window.deck.invoke('deck:select', b.dataset.id); act('deck:settings', { grade: false }); } else act('deck:select', b.dataset.id); });
     // Arrastar para reordenar (a principal fica sempre em primeiro).
     b.addEventListener('dragstart', (e) => { arrastando = b.dataset.id; b.classList.add('arrastando'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', b.dataset.id); });
     b.addEventListener('dragend', () => { arrastando = null; b.classList.remove('arrastando'); $('#tabs').querySelectorAll('.alvo-antes,.alvo-depois').forEach((t) => t.classList.remove('alvo-antes', 'alvo-depois')); renderTabs(); });
@@ -188,16 +200,18 @@ function renderTabs() {
   });
   const ad = $('#tab-add');
   if (ad) ad.addEventListener('click', async () => { await act('deck:add'); if (emGrade()) act('deck:settings', { grade: false }); });
-  const gr = $('#tab-grade');
-  if (gr) gr.addEventListener('click', () => act('deck:settings', { grade: !grade }));
+  $('#tabs').querySelectorAll('[data-modo]').forEach((b) => b.addEventListener('click', () => {
+    const m = b.dataset.modo;
+    act('deck:settings', m === 'uma' ? { grade: false } : { grade: true, gradeModo: m });
+  }));
 }
 const ZOOMS = [0.5, 0.6, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25];
 const opcoesZoom = (atual) => ZOOMS.map((z) => `<option value="${z}"${Math.abs((atual || 1) - z) < 0.01 ? ' selected' : ''}>${Math.round(z * 100)}%</option>`).join('');
 function renderToolbar() {
   if (emGrade()) {
     const n = state.accounts.length;
-    $('#toolbar').innerHTML = `<span class="grow" id="tb-info">Tela dividida: ${n} contas ao mesmo tempo. Clique em ⤢ para ver só uma.</span>
-      <label class="dim" for="tb-zoomg">Zoom</label><select id="tb-zoomg" title="Zoom das contas na tela dividida">${opcoesZoom(state.zoomGrade)}</select>`;
+    $('#toolbar').innerHTML = `<span class="grow" id="tb-info">${emDestaque() ? `Destaque: ${esc((state.accounts.find((a) => a.id === state.destaque) || {}).name || '')} grande e ${n - 1} no canto. ⇱ põe uma conta no lugar grande; ⤢ mostra só ela.` : `Tela dividida: ${n} contas ao mesmo tempo. Clique em ⤢ para ver só uma.`}</span>
+      <label class="dim" for="tb-zoomg">Zoom</label><select id="tb-zoomg" title="${emDestaque() ? 'Zoom das contas pequenas (a grande usa o zoom dela)' : 'Zoom das contas na tela dividida'}">${opcoesZoom(state.zoomGrade)}</select>`;
     $('#tb-zoomg').onchange = (e) => act('deck:settings', { zoomGrade: Number(e.target.value) });
     return;
   }

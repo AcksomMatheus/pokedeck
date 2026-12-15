@@ -57,6 +57,7 @@ const DEFAULT_CONFIG = {
   principal: null,        // id da conta principal (★): fica em primeiro e abre selecionada
   grade: false,           // tela dividida entre todas as contas
   zoomGrade: 0.67,        // zoom das contas na tela dividida
+  gradeModo: 'igual',     // tela dividida: 'igual' (grade) ou 'destaque' (uma grande e as outras no canto)
   vigia: { semXpMin: 10, reabrirTravada: true, reconectar: true }, // semXpMin 0 = desligado
   economia: { fundoSemSom: true, fundoSemAnimacao: true, limiteMb: 0 }, // limiteMb 0 = desligado
   janela: null,
@@ -209,7 +210,7 @@ function snapshot() {
     accounts: config.accounts.map((a) => ({ ...a, leitura: leituras.get(a.id) || null, logadoDesde: logadoDesde.get(a.id) || null, memMb: memoria.get(a.id) || null, shinys: shinysDaConta(a.id) })),
     selected: config.selected, max: MAX_ACCOUNTS, principal: config.principal,
     bandeja: config.bandeja, iniciarComPC: config.iniciarComPC, avisos: config.avisos,
-    grade: config.grade, zoomGrade: config.zoomGrade, vigia: config.vigia, economia: config.economia,
+    grade: config.grade, zoomGrade: config.zoomGrade, gradeModo: config.gradeModo, destaque: destaqueId(), vigia: config.vigia, economia: config.economia,
     versao: app.getVersion(),
   };
 }
@@ -372,12 +373,16 @@ function layout() {
 // ---------- Economia: contas no fundo sem som e sem animações ----------
 const NO_ANIM_CSS = '*, *::before, *::after { animation: none !important; transition: none !important; }';
 const semAnimacao = new Map(); // id -> chave do CSS inserido
+// Conta grande do modo destaque: a que você pôs lá agora, senão a principal (★), senão a selecionada.
+let destaqueTemp = null;
+const destaqueId = () => (account(destaqueTemp) && destaqueTemp) || (account(config.principal) && config.principal) || config.selected;
 function aplicarFundo(id) {
   const a = account(id), v = views.get(id);
   if (!a || !v || v.webContents.isDestroyed()) return;
   const wc = v.webContents, visivel = !!boundsDe(id) && win && win.isVisible() && !win.isMinimized();
   wc.setAudioMuted(a.muted !== false || (config.economia.fundoSemSom && !visivel));
-  const zoom = config.grade && gameVisible ? config.zoomGrade : a.zoom || 1;
+  // No modo destaque, a conta grande usa o zoom dela; as pequenas, o zoom da tela dividida.
+  const zoom = config.grade && gameVisible && !(config.gradeModo === 'destaque' && id === destaqueId()) ? config.zoomGrade : a.zoom || 1;
   if (Math.abs(wc.getZoomFactor() - zoom) > 0.001) wc.setZoomFactor(zoom);
   const quer = config.economia.fundoSemAnimacao && !visivel && isGame(wc.getURL());
   if (quer && !semAnimacao.has(id)) {
@@ -559,6 +564,8 @@ function setupIpc() {
     }
     return snapshot();
   });
+  // Pôr uma conta no lugar grande do modo destaque, só enquanto durar (não muda a ★).
+  ipcMain.handle('deck:destaque', (_e, id) => { if (account(id)) { destaqueTemp = id; layout(); aplicarFundoTodas(); } return snapshot(); });
   ipcMain.handle('deck:select', (_e, id) => { if (account(id)) { config.selected = id; saveConfig(); layout(); } return snapshot(); });
   ipcMain.handle('deck:add', () => {
     if (config.accounts.length >= MAX_ACCOUNTS) return snapshot();
@@ -596,7 +603,8 @@ function setupIpc() {
       if ('bandeja' in s) config.bandeja = !!s.bandeja;
       if ('iniciarComPC' in s) { config.iniciarComPC = !!s.iniciarComPC; try { app.setLoginItemSettings({ openAtLogin: config.iniciarComPC, args: ['--escondido'] }); } catch {} }
       if (s.avisos && typeof s.avisos === 'object') for (const k of ['nivel', 'shiny', 'caiu', 'semXp', 'travou']) if (k in s.avisos) config.avisos[k] = !!s.avisos[k];
-      if ('grade' in s) config.grade = !!s.grade;
+      if ('grade' in s) { config.grade = !!s.grade; destaqueTemp = null; }
+      if ('gradeModo' in s) { config.gradeModo = s.gradeModo === 'destaque' ? 'destaque' : 'igual'; destaqueTemp = null; }
       if ('zoomGrade' in s) config.zoomGrade = Math.max(0.4, Math.min(1.25, Number(s.zoomGrade) || 0.67));
       if (s.vigia && typeof s.vigia === 'object') {
         if ('semXpMin' in s.vigia) config.vigia.semXpMin = Math.max(0, Math.min(240, s.vigia.semXpMin | 0));
