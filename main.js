@@ -123,7 +123,22 @@ function saveDiario() {
 // Além dos dias, o diário guarda "totais" que só sobem (desde sempre, por conta). O Bom dia é a diferença
 // entre os totais de agora e a "marca" tirada na última vez que você estava olhando o app.
 const entradaDoDia = (a, t = Date.now()) => ((diario.dias[diaDe(t)] ||= {})[a.id] ||= { conta: a.name, ms: 0, xp: 0, niveis: 0, locais: {} });
-const totalDa = (a) => ((diario.totais ||= {})[a.id] ||= { ms: 0, xp: 0, niveis: 0, shinys: 0, reconexoes: 0, reaberturas: 0, locais: {} });
+const totalDa = (a) => ((diario.totais ||= {})[a.id] ||= { ms: 0, xp: 0, niveis: 0, shinys: 0, shinysVistos: 0, reconexoes: 0, reaberturas: 0, locais: {} });
+// Shinys de uma conta hoje e na semana (segunda a domingo), para os cartões do Início.
+// "Vistos" nunca fica menor que "pegos": um shiny pego também foi visto, mesmo que a linha do chat tenha passado.
+function shinysDaConta(id) {
+  const hoje = new Date(); hoje.setHours(0, 0, 0, 0);
+  const seg = new Date(hoje); seg.setDate(seg.getDate() - ((seg.getDay() + 6) % 7));
+  const r = { hojeVistos: 0, hojePegos: 0, semanaVistos: 0, semanaPegos: 0 };
+  for (let d = new Date(seg); d <= hoje; d.setDate(d.getDate() + 1)) {
+    const e = (diario.dias[diaDe(d)] || {})[id];
+    if (!e) continue;
+    const pegos = e.shinys || 0, vistos = Math.max(e.shinysVistos || 0, pegos);
+    r.semanaVistos += vistos; r.semanaPegos += pegos;
+    if (diaDe(d) === diaDe(hoje)) { r.hojeVistos = vistos; r.hojePegos = pegos; }
+  }
+  return r;
+}
 function somarDiario(a, campo, n = 1, t = Date.now()) {
   if (!a) return;
   const e = entradaDoDia(a, t), tot = totalDa(a);
@@ -158,7 +173,7 @@ function montarBomDia() {
     const d = (k) => Math.max(0, (agora[k] || 0) - (antes[k] || 0));
     const locais = Object.entries(agora.locais || {}).map(([l, ms]) => [l, ms - ((antes.locais || {})[l] || 0)]).filter(([, ms]) => ms > 60000).sort((x, y) => y[1] - x[1]).slice(0, 3);
     const l = leituras.get(a.id) || {};
-    return { id: a.id, nome: a.name, ms: d('ms'), xp: d('xp'), niveis: d('niveis'), shinys: d('shinys'), reconexoes: d('reconexoes'), reaberturas: d('reaberturas'), locais, nivel: l.nivel || null, logado: !!l.logado };
+    return { id: a.id, nome: a.name, ms: d('ms'), xp: d('xp'), niveis: d('niveis'), shinys: d('shinys'), shinysVistos: Math.max(d('shinysVistos'), d('shinys')), reconexoes: d('reconexoes'), reaberturas: d('reaberturas'), locais, nivel: l.nivel || null, logado: !!l.logado };
   });
   return { de: m.em, ate: Date.now(), contas };
 }
@@ -191,7 +206,7 @@ function send(ch, payload) { if (win && !win.isDestroyed()) win.webContents.send
 const account = (id) => config.accounts.find((a) => a.id === id);
 function snapshot() {
   return {
-    accounts: config.accounts.map((a) => ({ ...a, leitura: leituras.get(a.id) || null, logadoDesde: logadoDesde.get(a.id) || null, memMb: memoria.get(a.id) || null })),
+    accounts: config.accounts.map((a) => ({ ...a, leitura: leituras.get(a.id) || null, logadoDesde: logadoDesde.get(a.id) || null, memMb: memoria.get(a.id) || null, shinys: shinysDaConta(a.id) })),
     selected: config.selected, max: MAX_ACCOUNTS, principal: config.principal,
     bandeja: config.bandeja, iniciarComPC: config.iniciarComPC, avisos: config.avisos,
     grade: config.grade, zoomGrade: config.zoomGrade, vigia: config.vigia, economia: config.economia,
@@ -472,6 +487,7 @@ function onShiny(id, s) {
   const nome = String(s.nome || '').trim().slice(0, 40);
   const qtd = Math.max(1, Math.min(99, s.qtd | 0));
   somarDiario(a, 'shinys', qtd);
+  pushState();
   if (!config.avisos.shiny) return;
   const oque = nome ? `um ${nome} shiny` : qtd > 1 ? `${qtd} shinys` : 'um shiny';
   notify(`✦ ${a.name} capturou ${oque}!`, s.local ? `Em ${String(s.local).slice(0, 80)}.` : 'Confira na conta.');
@@ -486,6 +502,7 @@ function setupIpc() {
   ipcMain.on('game:recorde', (e, r) => { const id = idOfSender(e.sender); if (id) onRecorde(id, r); });
   ipcMain.handle('game:recordes', (e) => { const id = idOfSender(e.sender); return id ? recordesDa(id) : {}; });
   ipcMain.on('game:shiny', (e, sh) => { const id = idOfSender(e.sender); if (id) onShiny(id, sh); });
+  ipcMain.on('game:shinyVisto', (e) => { const a = account(idOfSender(e.sender)); if (!a) return; somarDiario(a, 'shinysVistos'); pushState(); });
   ipcMain.handle('game:opcoes', () => ({ reconectar: !!config.vigia.reconectar }));
   ipcMain.on('game:reconectou', (e) => {
     const id = idOfSender(e.sender), a = account(id);

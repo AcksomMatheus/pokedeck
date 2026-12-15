@@ -167,3 +167,9 @@ input:focus, select:focus { border-color: var(--accent); }
 .wr-pe { margin-top: 14px; text-align: right; font-size: 11.5px; color: rgba(255,255,255,.5); }
 .wr-vazio { padding: 30px 6px; color: rgba(255,255,255,.75); text-align: center; }
 .wr-acoes { justify-content: center; margin-top: 16px; }
+
+/* 0.3.1: shinys vistos e pegos */
+.shiny-line { margin-top: 10px; font-size: 12.5px; padding: 6px 10px; border-radius: var(--r-s); background: rgba(255,226,122,.06); color: #e9dcae; cursor: help; }
+.shiny-line.pegou { background: rgba(255,226,122,.14); color: #ffe27a; }
+.wr-big i { font-style: normal; font-size: 15px; color: rgba(255,255,255,.6); }
+.wr-big em { display: block; font-style: normal; font-size: 11.5px; color: rgba(255,255,255,.65); margin-top: 2px; }

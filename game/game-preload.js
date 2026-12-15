@@ -271,6 +271,14 @@ const { ipcRenderer } = require('electron');
   // A aba "Sistema" do chat mostra os shinys do servidor todo ("00:24 Fulano capturou um Paras SHINY!"):
   // só vale a linha em que o jogador é o nick desta conta. As linhas que já estavam lá ao abrir não avisam.
   const RE_CHAT = [/^(.+?) capturou um[a]? (.+?) SHINY\b/i, /^(.+?) caught a SHINY (.+?)(?: with the .+)?!?$/i];
+  // "Um Paras SHINY apareceu pro Fulano!": o shiny que apareceu (visto) pra esse jogador. Aqui o nick vem no fim.
+  const RE_VISTO = [/^uma? (.+?) SHINY apareceu (?:pro|pra|para o|para a|para) (.+?)!?$/i, /^an? (?:wild )?SHINY (.+?) appeared (?:for|to) (.+?)!?$/i, /^an? (?:wild )?(.+?) SHINY appeared (?:for|to) (.+?)!?$/i];
+  let ultimoVisto = { nome: '', t: 0 };
+  function avisarVisto(nome) {
+    if (chave(nome) === chave(ultimoVisto.nome) && Date.now() - ultimoVisto.t < 10000) return;
+    ultimoVisto = { nome, t: Date.now() };
+    ipcRenderer.send('game:shinyVisto', { nome: String(nome).slice(0, 40), local: localAtual() });
+  }
   let chatPronto = false, ultimoAviso = 0;
   function linhasNovasDoChat() {
     const log = document.querySelector('.chat-system-log');
@@ -295,9 +303,15 @@ const { ipcRenderer } = require('electron');
     const nick = lerTreinador(findChip()).nick;
     for (const t of linhasNovasDoChat()) {
       if (!nick) continue;
+      let achou = false;
       for (const re of RE_CHAT) {
         const m = t.match(re);
-        if (m && mesmoNick(m[1], nick)) { avisarShiny({ qtd: 1, nome: m[2].trim(), img: '' }); break; }
+        if (m) { achou = true; if (mesmoNick(m[1], nick)) avisarShiny({ qtd: 1, nome: m[2].trim(), img: '' }); break; }
+      }
+      if (achou) continue;
+      for (const re of RE_VISTO) {
+        const m = t.match(re);
+        if (m) { if (mesmoNick(m[2], nick)) avisarVisto(m[1].trim()); break; }
       }
     }
     const n = shinysDaSessao();

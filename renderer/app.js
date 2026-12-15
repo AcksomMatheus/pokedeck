@@ -101,6 +101,14 @@ function statusConta(l) {
   if (l.local) return ['ok', 'caçando'];
   return ['ok', 'no jogo'];
 }
+const taxa = (pegos, vistos) => vistos ? ` · ${Math.round((pegos / vistos) * 100)}%` : '';
+const vistoPego = (v, p) => `${nf(v)} visto${v === 1 ? '' : 's'} · ${nf(p)} pego${p === 1 ? '' : 's'}`;
+function linhaShiny(a) {
+  const s = a.shinys || {};
+  const tem = s.hojeVistos || s.hojePegos;
+  const dica = `Shinys que apareceram pra esta conta (pela aba Sistema do chat) e os que ela capturou.\nHoje: ${vistoPego(s.hojeVistos || 0, s.hojePegos || 0)}${taxa(s.hojePegos, s.hojeVistos)}\nEsta semana: ${vistoPego(s.semanaVistos || 0, s.semanaPegos || 0)}${taxa(s.semanaPegos, s.semanaVistos)}`;
+  return `<div class="shiny-line${s.hojePegos ? ' pegou' : ''}" title="${esc(dica)}">✦ hoje: ${vistoPego(s.hojeVistos || 0, s.hojePegos || 0)}<span class="dim"> · semana: ${nf(s.semanaPegos || 0)} de ${nf(s.semanaVistos || 0)}</span></div>`;
+}
 function cardConta(a) {
   const l = a.leitura || {};
   const [cls, txt] = statusConta(a.leitura);
@@ -125,6 +133,7 @@ function cardConta(a) {
       <div><small>Local</small>${esc(l.local || '—')}</div>
       <div><small>Em campo</small>${l.pokemon ? `<span class="acc-poke">${imgOk(l.pokemon.img) ? `<img src="${esc(l.pokemon.img)}" alt="">` : ''}${l.pokemon.shiny ? '✦ ' : ''}${esc(l.pokemon.nome)} ${esc(l.pokemon.nivel || '')}</span>` : '—'}</div>
     </div>
+    ${linhaShiny(a)}
     ${recHtml}
   </div>`;
 }
@@ -300,11 +309,11 @@ function renderDiario() {
     for (const [id, e] of Object.entries(diario.dias[d])) {
       if (sel.value && id !== sel.value) continue;
       const a = state.accounts.find((x) => x.id === id);
-      linhas.push(`<tr><td>${esc(fmtDia(d))}</td><td>${esc(a ? a.name : e.conta || '—')}</td><td class="num">${fmtHoras(e.ms)}</td><td>${nf(e.xp)}</td><td>${nf(e.niveis)}</td><td>${e.shinys ? "✦ " + nf(e.shinys) : "0"}</td>
+      linhas.push(`<tr><td>${esc(fmtDia(d))}</td><td>${esc(a ? a.name : e.conta || '—')}</td><td class="num">${fmtHoras(e.ms)}</td><td>${nf(e.xp)}</td><td>${nf(e.niveis)}</td><td title="vistos / pegos">${(e.shinysVistos || e.shinys) ? `✦ ${nf(e.shinys || 0)} / ${nf(Math.max(e.shinysVistos || 0, e.shinys || 0))}` : "0"}</td>
         <td class="dim">${topLocais(e.locais || {}).map(([l, ms]) => `${esc(l)} (${fmtHoras(ms)})`).join(' · ') || '—'}</td></tr>`);
     }
   }
-  $('#dia-tbl').innerHTML = `<thead><tr><th>Dia</th><th>Conta</th><th>Logada</th><th>XP</th><th>Níveis</th><th>Shinys</th><th>Locais caçados</th></tr></thead><tbody>${
+  $('#dia-tbl').innerHTML = `<thead><tr><th>Dia</th><th>Conta</th><th>Logada</th><th>XP</th><th>Níveis</th><th title="pegos / vistos">Shinys</th><th>Locais caçados</th></tr></thead><tbody>${
     linhas.join('') || '<tr><td colspan="7" class="empty">Ainda sem dias guardados. O diário começa a contar quando uma conta está logada no jogo.</td></tr>'}</tbody>`;
 }
 $('#dia-conta').addEventListener('change', renderDiario);
@@ -318,17 +327,17 @@ function renderBomDia() {
   if (!bomDia) { box.hidden = true; return; }
   box.hidden = false;
   const r = bomDia, fora = r.ate - r.de;
-  const contas = r.contas.filter((c) => c.ms > 0 || c.xp > 0 || c.shinys > 0 || c.reconexoes > 0 || c.reaberturas > 0);
+  const contas = r.contas.filter((c) => c.ms > 0 || c.xp > 0 || c.shinysVistos > 0 || c.reconexoes > 0 || c.reaberturas > 0);
   const t = (k) => r.contas.reduce((s, c) => s + (c[k] || 0), 0);
   const problemas = (c) => [c.reconexoes ? `caiu e voltou ${c.reconexoes}×` : '', c.reaberturas ? `foi reaberta ${c.reaberturas}×` : ''].filter(Boolean).join(' · ');
   box.innerHTML = `
     <div class="bd-head"><div class="grow"><h2>☀ ${saudacao(r.ate)}!</h2>
-      <p class="sub">Enquanto você esteve fora (${esc(hora(r.de))} até ${esc(hora(r.ate))}, ${fmtHoras(fora)}): ${nf(t('xp'))} XP, ${nf(t('niveis'))} ${t('niveis') === 1 ? 'nível' : 'níveis'}${t('shinys') ? ` e ✦ ${nf(t('shinys'))} shiny${t('shinys') > 1 ? 's' : ''}` : ''}.</p></div>
+      <p class="sub">Enquanto você esteve fora (${esc(hora(r.de))} até ${esc(hora(r.ate))}, ${fmtHoras(fora)}): ${nf(t('xp'))} XP, ${nf(t('niveis'))} ${t('niveis') === 1 ? 'nível' : 'níveis'}${t('shinysVistos') ? ` e ✦ ${vistoPego(t('shinysVistos'), t('shinys'))} shiny${t('shinysVistos') > 1 ? 's' : ''}` : ''}.</p></div>
       <button class="btn${bomDiaNovo ? '' : ' ghost'}" id="bd-ok">${bomDiaNovo ? 'Entendi' : 'Fechar'}</button></div>
     <div class="bd-contas">${contas.map((c) => `
       <div class="bd-conta">
         <b>${state.principal === c.id ? '<span class="estrela on">★</span> ' : ''}${esc(c.nome)}</b>${c.nivel ? `<span class="dim"> · nível ${esc(c.nivel)}</span>` : ''}
-        <div class="bd-nums"><span><small>Caçando</small>${fmtHoras(c.ms)}</span><span><small>XP</small>${nf(c.xp)}</span><span><small>Níveis</small>${c.niveis ? `+${nf(c.niveis)}` : '0'}</span><span><small>Shinys</small>${c.shinys ? `✦ ${nf(c.shinys)}` : '0'}</span></div>
+        <div class="bd-nums"><span><small>Caçando</small>${fmtHoras(c.ms)}</span><span><small>XP</small>${nf(c.xp)}</span><span><small>Níveis</small>${c.niveis ? `+${nf(c.niveis)}` : '0'}</span><span title="pegos / vistos"><small>Shinys</small>${c.shinysVistos ? `✦ ${nf(c.shinys)}/${nf(c.shinysVistos)}` : '0'}</span></div>
         ${c.locais.length ? `<small class="dim">${c.locais.map(([l, ms]) => `${esc(l)} (${fmtHoras(ms)})`).join(' · ')}</small>` : ''}
         ${problemas(c) ? `<small class="bd-alerta">⚠ ${esc(problemas(c))}</small>` : ''}
         ${!c.logado ? '<small class="bd-alerta">⚠ fora do jogo agora</small>' : ''}
@@ -362,14 +371,15 @@ function dadosWrapped(tipo, contaId) {
   const porConta = {}, porDia = {};
   for (const d of dias) for (const [id, e] of Object.entries(diario.dias[d])) {
     if (contaId && id !== contaId) continue;
-    const c = (porConta[id] ||= { id, nome: (state.accounts.find((a) => a.id === id) || {}).name || e.conta || id, ms: 0, xp: 0, niveis: 0, shinys: 0, locais: {} });
-    c.ms += e.ms || 0; c.xp += e.xp || 0; c.niveis += e.niveis || 0; c.shinys += e.shinys || 0;
+    const c = (porConta[id] ||= { id, nome: (state.accounts.find((a) => a.id === id) || {}).name || e.conta || id, ms: 0, xp: 0, niveis: 0, shinys: 0, vistos: 0, locais: {} });
+    c.ms += e.ms || 0; c.xp += e.xp || 0; c.niveis += e.niveis || 0; c.shinys += e.shinys || 0; c.vistos += Math.max(e.shinysVistos || 0, e.shinys || 0);
     for (const [l, ms] of Object.entries(e.locais || {})) c.locais[l] = (c.locais[l] || 0) + ms;
     porDia[d] = (porDia[d] || 0) + (e.xp || 0);
   }
   const contas = Object.values(porConta).sort((a, b) => b.xp - a.xp);
   const tot = somar(contas);
   tot.shinys = contas.reduce((s, c) => s + c.shinys, 0);
+  tot.vistos = contas.reduce((s, c) => s + c.vistos, 0);
   const fav = topLocais(tot.locais, 1)[0] || null;
   const melhorDia = Object.entries(porDia).sort((a, b) => b[1] - a[1])[0] || null;
   const ini = p.ini.getTime(), fim = p.fim.getTime() + 86400000;
@@ -383,18 +393,18 @@ function renderWrapped() {
   const w = dadosWrapped($('#wr-periodo').value, sel.value);
   const quem = sel.value ? esc((state.accounts.find((a) => a.id === sel.value) || {}).name) : `${w.contas.length || state.accounts.length} conta${(w.contas.length || state.accounts.length) > 1 ? 's' : ''}`;
   const faixa = `${w.p.ini.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} – ${w.p.fim.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}`;
-  const big = (rot, val, cls = '') => `<div class="wr-big ${cls}"><small>${rot}</small><b>${val}</b></div>`;
+  const big = (rot, val, cls = '', pe = '') => `<div class="wr-big ${cls}"><small>${rot}</small><b>${val}</b>${pe ? `<em>${pe}</em>` : ''}</div>`;
   $('#wr-card').innerHTML = !w.dias ? `<div class="wr-top"><span class="ball"></span><div><b>PokeDeck Wrapped</b><small>${esc(w.p.nome)} · ${faixa}</small></div></div><div class="wr-vazio">Ainda não tem dias no diário nesse período. O diário começa a contar quando uma conta está logada no jogo.</div>` : `
     <div class="wr-top"><span class="ball"></span><div><b>PokeDeck Wrapped</b><small>${esc(w.p.nome)} · ${faixa} · ${quem}</small></div></div>
     <div class="wr-grid">
-      ${big('Horas caçando', fmtHoras(w.tot.ms))}${big('XP ganho', nf(w.tot.xp), 'ouro')}${big('Níveis', `+${nf(w.tot.niveis)}`)}${big('Shinys', w.tot.shinys ? `✦ ${nf(w.tot.shinys)}` : '0', w.tot.shinys ? 'shiny' : '')}
+      ${big('Horas caçando', fmtHoras(w.tot.ms))}${big('XP ganho', nf(w.tot.xp), 'ouro')}${big('Níveis', `+${nf(w.tot.niveis)}`)}${big('Shinys pegos', w.tot.vistos ? `✦ ${nf(w.tot.shinys)}<i>/${nf(w.tot.vistos)}</i>` : '0', w.tot.shinys ? 'shiny' : '', w.tot.vistos ? `${nf(w.tot.vistos)} visto${w.tot.vistos > 1 ? 's' : ''}${taxa(w.tot.shinys, w.tot.vistos).replace(' · ', ' · captura ')}` : 'nenhum visto')}
     </div>
     <div class="wr-linhas">
       ${w.fav ? `<div><small>Local favorito</small><b>${esc(w.fav[0])}</b><span>${fmtHoras(w.fav[1])} caçando</span></div>` : ''}
       ${w.rec ? `<div><small>Melhor recorde</small><b>${nf(w.rec.xph)} XP/h</b><span>${w.rec.shiny ? '✦ ' : ''}${esc(w.rec.pokemon)} ${esc(w.rec.nivel || '')} em ${esc(w.rec.local)}${!sel.value && nomeConta(w.rec) ? ` · ${esc(nomeConta(w.rec))}` : ''}</span></div>` : ''}
       ${w.melhorDia && w.melhorDia[1] > 0 ? `<div><small>Dia mais forte</small><b>${esc(fmtDia(w.melhorDia[0]))}</b><span>${nf(w.melhorDia[1])} XP</span></div>` : ''}
     </div>
-    ${!sel.value && w.contas.length > 1 ? `<table class="wr-tbl"><tr><th>Conta</th><th>Horas</th><th>XP</th><th>Níveis</th><th>Shinys</th></tr>${w.contas.map((c) => `<tr><td>${state.principal === c.id ? '★ ' : ''}${esc(c.nome)}</td><td>${fmtHoras(c.ms)}</td><td>${nf(c.xp)}</td><td>+${nf(c.niveis)}</td><td>${c.shinys ? '✦ ' + nf(c.shinys) : '0'}</td></tr>`).join('')}</table>` : ''}
+    ${!sel.value && w.contas.length > 1 ? `<table class="wr-tbl"><tr><th>Conta</th><th>Horas</th><th>XP</th><th>Níveis</th><th>Shinys (pegos/vistos)</th></tr>${w.contas.map((c) => `<tr><td>${state.principal === c.id ? '★ ' : ''}${esc(c.nome)}</td><td>${fmtHoras(c.ms)}</td><td>${nf(c.xp)}</td><td>+${nf(c.niveis)}</td><td>${c.vistos ? `✦ ${nf(c.shinys)}/${nf(c.vistos)}${taxa(c.shinys, c.vistos)}` : '0'}</td></tr>`).join('')}</table>` : ''}
     <div class="wr-pe">pokehunt.com.br · feito com o PokeDeck</div>`;
 }
 $('#wr-periodo').addEventListener('change', renderWrapped);
