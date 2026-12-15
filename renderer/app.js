@@ -321,6 +321,7 @@ function renderAjustes() {
     sw('aj-caiu', state.avisos.caiu, 'Avisar se uma conta sair do jogo', 'Se a página da conta ficar 2 min sem mostrar o jogo.'),
     '<h2 class="sec">Vigia</h2>',
     sel('aj-semxp', state.vigia.semXpMin, [[0, 'Desligado'], [5, '5 min'], [10, '10 min'], [15, '15 min'], [20, '20 min'], [30, '30 min'], [60, '1 hora']], 'Avisar conta caçando sem ganhar XP', 'Quando a conta está logada num local de caçada, mas o XP não sobe há esse tempo.'),
+    sw('aj-recon', state.vigia.reconectar, 'Voltar pro jogo sozinho quando a conexão cair', 'O jogo cai para a página inicial; o PokeDeck clica em "Jogar grátis" e depois em "Continuar". Ele nunca digita senha: se o login vencer, só avisa.'),
     sw('aj-trava', state.vigia.reabrirTravada, 'Reabrir sozinho a conta que travar', 'Se a página parar de responder por 2 min ou fechar sozinha, o PokeDeck abre de novo (no máximo uma vez a cada 5 min).'),
     sw('aj-travou', state.avisos.travou, 'Avisar quando reabrir uma conta', 'Uma notificação dizendo qual conta foi reaberta e por quê.'),
     '<h2 class="sec">Economia</h2>',
@@ -337,6 +338,7 @@ function renderAjustes() {
   on('#aj-nivel', (v) => act('deck:settings', { avisos: { nivel: v } }));
   on('#aj-shiny', (v) => act('deck:settings', { avisos: { shiny: v } }));
   on('#aj-caiu', (v) => act('deck:settings', { avisos: { caiu: v } }));
+  on('#aj-recon', (v) => act('deck:settings', { vigia: { reconectar: v } }));
   on('#aj-trava', (v) => act('deck:settings', { vigia: { reabrirTravada: v } }));
   on('#aj-travou', (v) => act('deck:settings', { avisos: { travou: v } }));
   on('#aj-fsom', (v) => act('deck:settings', { economia: { fundoSemSom: v } }));

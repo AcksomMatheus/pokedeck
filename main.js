@@ -16,7 +16,8 @@ app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion,IntensiveWakeUpThrottling');
 
 if (process.env.POKEDECK_DATA) app.setPath('userData', process.env.POKEDECK_DATA);
-if (!app.requestSingleInstanceLock()) app.quit();
+// Segunda cópia do app: sai na hora, antes de ler ou gravar qualquer arquivo (a primeira só vem para a frente).
+if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 
 const GAME = process.env.POKEDECK_GAME || 'https://pokehunt.com.br/game';
 const GAME_HOST = new URL(GAME).hostname.replace(/^www\./, '');
@@ -43,7 +44,8 @@ const CHROME_UA = ORIGINAL_UA.replace(/ (Electron|pokedeck|PokeDeck)\/\S+/g, '')
 
 // ---------- Dados ----------
 const dataFile = (n) => path.join(app.getPath('userData'), n);
-function readJson(n, def) { try { return { ...def, ...JSON.parse(fs.readFileSync(dataFile(n), 'utf8')) }; } catch { return { ...def }; } }
+// O BOM do começo (de arquivo salvo pelo Bloco de Notas ou pelo PowerShell) não pode zerar os ajustes.
+function readJson(n, def) { try { return { ...def, ...JSON.parse(fs.readFileSync(dataFile(n), 'utf8').replace(/^﻿/, '')) }; } catch { return { ...def }; } }
 function writeJson(n, obj) { try { fs.mkdirSync(app.getPath('userData'), { recursive: true }); fs.writeFileSync(dataFile(n), JSON.stringify(obj, null, 2)); } catch {} }
 
 const DEFAULT_CONFIG = {
@@ -55,7 +57,7 @@ const DEFAULT_CONFIG = {
   principal: null,        // id da conta principal (★): fica em primeiro e abre selecionada
   grade: false,           // tela dividida entre todas as contas
   zoomGrade: 0.67,        // zoom das contas na tela dividida
-  vigia: { semXpMin: 10, reabrirTravada: true },               // semXpMin 0 = desligado
+  vigia: { semXpMin: 10, reabrirTravada: true, reconectar: true }, // semXpMin 0 = desligado
   economia: { fundoSemSom: true, fundoSemAnimacao: true, limiteMb: 0 }, // limiteMb 0 = desligado
   janela: null,
 };
@@ -216,6 +218,27 @@ function prepareSession(ses) {
     cb({ requestHeaders: h });
   });
   ses.setPermissionRequestHandler((_wc, perm, cb) => cb(['notifications', 'clipboard-sanitized-write', 'fullscreen'].includes(perm)));
+  manterLogin(ses);
+}
+
+// O login do jogo vem em cookie "de sessão" (sem data para vencer), e o Chromium apaga esse tipo ao fechar o app:
+// a conta abria deslogada. Cada cookie de sessão do jogo é regravado com validade de 30 dias, para ficar no disco.
+const DIAS_LOGIN = 30;
+function manterLogin(ses) {
+  const regravar = (c) => {
+    if (!c.session || !isGame(`https://${String(c.domain || '').replace(/^\./, '')}/`)) return;
+    const host = String(c.domain).replace(/^\./, '');
+    ses.cookies.set({
+      url: `${c.secure ? 'https' : 'http'}://${host}${c.path || '/'}`,
+      name: c.name, value: c.value, path: c.path,
+      ...(c.hostOnly ? {} : { domain: c.domain }),
+      secure: c.secure, httpOnly: c.httpOnly,
+      ...(c.sameSite && c.sameSite !== 'unspecified' ? { sameSite: c.sameSite } : {}),
+      expirationDate: Math.floor(Date.now() / 1000) + DIAS_LOGIN * 86400,
+    }).catch(() => {});
+  };
+  ses.cookies.on('changed', (_e, c, _cause, removed) => { if (!removed) regravar(c); });
+  ses.cookies.get({}).then((lista) => lista.forEach(regravar)).catch(() => {});
 }
 
 function openAccount(a) {
@@ -415,6 +438,17 @@ function setupIpc() {
   ipcMain.on('game:recorde', (e, r) => { const id = idOfSender(e.sender); if (id) onRecorde(id, r); });
   ipcMain.handle('game:recordes', (e) => { const id = idOfSender(e.sender); return id ? recordesDa(id) : {}; });
   ipcMain.on('game:shiny', (e, sh) => { const id = idOfSender(e.sender); if (id) onShiny(id, sh); });
+  ipcMain.handle('game:opcoes', () => ({ reconectar: !!config.vigia.reconectar }));
+  ipcMain.on('game:reconectou', (e) => {
+    const id = idOfSender(e.sender), a = account(id);
+    // Logo depois de abrir o app o jogo sempre mostra o "Continuar": entrar aí não é queda, não avisa.
+    if (Date.now() - (carregouEm.get(id) || 0) < 90000) return;
+    if (a && config.avisos.travou) notify(`${a.name} voltou pro jogo`, 'A conexão tinha caído; o PokeDeck clicou em "Jogar grátis" e "Continuar".');
+  });
+  ipcMain.on('game:precisaLogin', (e) => {
+    const a = account(idOfSender(e.sender));
+    if (a) notify(`${a.name} precisa entrar de novo`, 'O login dessa conta venceu. Abra o PokeDeck e entre na conta.');
+  });
 
   // Vindos da tela do app
   ipcMain.handle('deck:state', () => snapshot());
@@ -483,6 +517,7 @@ function setupIpc() {
       if (s.vigia && typeof s.vigia === 'object') {
         if ('semXpMin' in s.vigia) config.vigia.semXpMin = Math.max(0, Math.min(240, s.vigia.semXpMin | 0));
         if ('reabrirTravada' in s.vigia) config.vigia.reabrirTravada = !!s.vigia.reabrirTravada;
+        if ('reconectar' in s.vigia) config.vigia.reconectar = !!s.vigia.reconectar;
       }
       if (s.economia && typeof s.economia === 'object') {
         for (const k of ['fundoSemSom', 'fundoSemAnimacao']) if (k in s.economia) config.economia[k] = !!s.economia[k];
@@ -521,7 +556,10 @@ function setupIpc() {
 
 // ---------- Início ----------
 app.on('second-instance', showWin);
-app.on('before-quit', () => { quitting = true; diarioSujo = true; saveDiario(); });
+app.on('before-quit', () => {
+  quitting = true; diarioSujo = true; saveDiario();
+  for (const a of config.accounts) try { session.fromPartition(partitionOf(a.id)).cookies.flushStore(); } catch {}
+});
 // A conta principal fica sempre em primeiro.
 function fixarPrincipal() {
   const i = config.accounts.findIndex((a) => a.id === config.principal);

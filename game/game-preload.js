@@ -3,7 +3,8 @@
 // 2) Recorde de XP/h por local com o pokémon em campo (o recordes.js da extensão); os recordes ficam
 //    no app, e cada conta tem os seus. Também avisa o app quando esta conta captura um shiny.
 // 3) Uma leitura a cada poucos segundos para o Início do app (nível, XP/h, local, tempo pro nível...).
-// Só lê a tela e acrescenta etiquetas: nada é clicado nem enviado ao jogo.
+// Só lê a tela e acrescenta etiquetas. O único clique é para voltar pro jogo quando a conexão cai
+// ("Jogar grátis" → "Continuar"), e pode ser desligado em Ajustes.
 const { ipcRenderer } = require('electron');
 
 (() => {
@@ -101,8 +102,10 @@ const { ipcRenderer } = require('electron');
     const box = chip && (chip.closest('.header-character') || chip.closest('.header-character-id'));
     const nomeEl = (box || document).querySelector('.header-character-name');
     const nick = nomeEl ? nomeEl.textContent.trim().replace(/\s+/g, ' ') : null;
+    // O nível do treinador fica no <em> do lado da vocação ("Sem vocação <em>3</em>").
+    const em = (box || document).querySelector('.header-character-vocation em');
     const txt = box ? box.textContent.replace(/\s+/g, ' ') : '';
-    const m = txt.match(/n[ií]vel\s*(\d+)/i) || txt.match(/\b(?:lv|lvl)\.?\s*(\d+)/i);
+    const m = (em && em.textContent.match(/(\d+)/)) || txt.match(/n[ií]vel\s*(\d+)/i) || txt.match(/\b(?:lv|lvl)\.?\s*(\d+)/i);
     const retrato = box && box.querySelector('img');
     return { nick, nivel: m ? Number(m[1]) : null, retrato: retrato ? retrato.src : '' };
   }
@@ -308,6 +311,42 @@ const { ipcRenderer } = require('electron');
     avisarShiny({ qtd, nome: c ? c.nome : '', img: c ? c.img : '' });
   }
 
+  // ---------- 2c) Voltar pro jogo sozinho ----------
+  // Quando a conexão cai, o Pokehunt volta para a página inicial; para entrar de novo basta clicar em
+  // "Jogar grátis" (lá em cima) e depois em "Continuar". O PokeDeck faz esses dois cliques, e só eles:
+  // só fora do jogo, só numa conta que já jogou aqui, e nunca digita nada. Se aparecer a tela de login
+  // (o login venceu de verdade), ele avisa e para.
+  const textoDe = (el) => (el.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const botao = (...textos) => [...document.querySelectorAll('a, button, [role=button]')]
+    .find((el) => isVisible(el) && !el.disabled && textos.includes(textoDe(el)));
+  const jaJogou = () => { try { return Object.keys(localStorage).some((k) => k.startsWith('pokemu-liberados:')); } catch { return false; } };
+  let foraDesde = null, etapa = null, tentativas = 0, avisouLogin = false;
+  async function voltarProJogo() {
+    if (findChip()) { foraDesde = null; etapa = null; tentativas = 0; avisouLogin = false; return; } // no jogo
+    if (!jaJogou()) return;
+    const ops = await ipcRenderer.invoke('game:opcoes').catch(() => null);
+    if (!ops || !ops.reconectar) return;
+    if (foraDesde === null) { foraDesde = Date.now(); return; }
+    if (Date.now() - foraDesde < 8000) return; // dá um tempo para o próprio jogo se reconectar
+    if (etapa === null) {
+      if (tentativas >= 5) return; // 5 tentativas sem sucesso: deixa como está (o aviso de conta fora do jogo cuida)
+      const jogar = botao('jogar grátis', 'play free', 'jogar agora, é grátis', "play now, it's free");
+      if (!jogar) return;
+      tentativas++; etapa = { em: Date.now() };
+      jogar.click();
+      return;
+    }
+    // O "Continuar" é um cartão com o treinador: "CONTINUAR · TREINADOR <nick> · NÍVEL 3 · JOGAR".
+    // Só clica se o treinador do cartão é o desta conta (o nick que o jogo guardou aqui).
+    const nicks = (() => { try { return Object.keys(localStorage).filter((k) => k.startsWith('pokemu-liberados:')).map((k) => chave(k.slice(17))); } catch { return []; } })();
+    const continuar = [...document.querySelectorAll('.pt-continue, .pt-menu-item, a, button, [role=button]')]
+      .find((el) => isVisible(el) && !el.disabled && /^(continuar|continue)/.test(textoDe(el)) && (!nicks.length || nicks.some((n) => chave(el.textContent).includes(n))));
+    if (continuar) { continuar.click(); etapa = null; foraDesde = Date.now(); ipcRenderer.send('game:reconectou', { tentativa: tentativas }); return; }
+    const pedeLogin = document.querySelector('input[type=password]');
+    if (pedeLogin && !avisouLogin) { avisouLogin = true; tentativas = 5; ipcRenderer.send('game:precisaLogin'); }
+    if (Date.now() - etapa.em > 20000) etapa = null; // o "Continuar" não apareceu: tenta de novo depois
+  }
+
   // ---------- 3) Leitura para o app ----------
   function enviarLeitura() {
     const chip = findChip(), tr = lerTreinador(chip), sessao = lerSessao(), poke = pokemonEmCampo(), local = localAtual();
@@ -331,6 +370,7 @@ const { ipcRenderer } = require('electron');
     }).observe(document.documentElement, { childList: true, subtree: true });
     setInterval(() => { try { tickEta(); } catch {} }, 1000);
     setInterval(() => { try { vigiarShiny(); } catch {} }, 1000);
+    setInterval(() => { voltarProJogo().catch(() => {}); }, 2000);
     setInterval(() => { if (!carregado) return; try { registrar(); mostrarNosCartoes(); mostrarNaSessao(); } catch {} }, 2000);
     setInterval(() => { try { enviarLeitura(); } catch {} }, 5000);
     setTimeout(() => { try { enviarLeitura(); } catch {} }, 1500);

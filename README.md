@@ -12,7 +12,7 @@ App de PC (Windows e Linux) para o **Pokehunt**: suas contas do jogo num lugar s
 - **Tela dividida:** todas as contas ao mesmo tempo (2 lado a lado, 3 ou 4 em grade), com zoom próprio. Alterna com o modo de uma conta por vez.
 - **Conta principal (★):** fica sempre em primeiro e é a que abre selecionada. As outras abas mudam de ordem arrastando.
 - **Diário:** horas logadas por conta (hoje, na semana e agora), XP, níveis ganhos e locais caçados, dia a dia (últimos 90 dias, em `diario.json`).
-- **Vigia:** avisa a conta que está caçando sem ganhar XP há X min e reabre sozinho a página que travou ou fechou.
+- **Vigia:** avisa a conta que está caçando sem ganhar XP há X min, reabre sozinho a página que travou ou fechou e volta pro jogo quando a conexão cai ("Jogar grátis" → "Continuar").
 - **Economia:** contas que não estão na tela ficam sem som e sem animações; dá para reabrir sozinha a conta que passar de X MB.
 - **Bandeja e abrir com o Windows:** fechar a janela esconde na bandeja; dá para abrir escondido junto com o PC.
 - **Por conta:** zoom, som ligado/desligado, recarregar e renomear.
@@ -34,6 +34,6 @@ npm run dist       # instalador e versão portátil para Windows em dist/
 | `game/overlay.css` | Visual das etiquetas dentro do jogo |
 | `renderer/` | A tela do app |
 
-O app só lê a tela do jogo e acrescenta etiquetas; ele nunca clica nem joga por você. Se o Pokehunt mudar a tela e algo sumir, os seletores ficam em `game/game-preload.js`.
+O app lê a tela do jogo e acrescenta etiquetas; ele não joga por você. O único clique é para voltar pro jogo quando a conexão cai ("Jogar grátis" e depois "Continuar", só no cartão do treinador daquela conta), e dá para desligar em Ajustes. Ele nunca digita senha. Se o Pokehunt mudar a tela e algo sumir, os seletores ficam em `game/game-preload.js`.
 
 Projeto independente, sem ligação com o Pokehunt. Licença MIT.
