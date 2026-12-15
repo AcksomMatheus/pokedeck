@@ -326,19 +326,49 @@ const { ipcRenderer } = require('electron');
   }
 
   // ---------- 2b') Economia de energia: encaixe dos painéis ----------
-  // O PokeDeck liga a classe phx-eco (e o CSS game/eco.css). Aqui só medimos as alturas, que mudam de conta
-  // pra conta, e passamos pro CSS: a Equipe e a Esta Sessão começam logo abaixo da caçada.
+  // O PokeDeck liga a classe phx-eco (e o CSS game/eco.css). Aqui medimos os painéis (os tamanhos mudam de conta
+  // pra conta e com o tamanho do quadro) e escolhemos o arranjo que preenche melhor o quadro: a caçada em cima
+  // e, embaixo, Equipe e Esta Sessão lado a lado (quadro largo) ou uma embaixo da outra (quadro alto e estreito).
   function encaixarEco() {
     const html = document.documentElement;
     if (!html.classList.contains('phx-eco')) return;
-    const caca = document.querySelector('.pm-now'), equipe = document.querySelector('.pm-team');
+    const caca = document.querySelector('.pm-now'), equipe = document.querySelector('.pm-team'), sessao = document.querySelector('.pm-run');
     const cab = document.querySelector('.header-character');
     if (cab && !cab.classList.contains('phx-eco-treinador')) cab.classList.add('phx-eco-treinador');
-    const topoCaca = cab ? Math.round(cab.getBoundingClientRect().bottom + 12) : 12;
-    const meio = caca ? Math.round(topoCaca + caca.getBoundingClientRect().height + 14) : topoCaca;
-    const altEquipe = equipe ? Math.round(equipe.scrollHeight) : 360;
-    const v = (k, val) => { if (html.style.getPropertyValue(k) !== val) html.style.setProperty(k, val); };
-    v('--eco-topo', topoCaca + 'px'); v('--eco-meio', meio + 'px'); v('--eco-equipe', Math.min(altEquipe, 600) + 'px');
+    const W = innerWidth, H = innerHeight, GAP = 12, BORDA = 10, SELO = 18;
+    // tamanhos naturais (sem a escala): offsetWidth/offsetHeight não contam o transform
+    const tam = (el) => (el && el.offsetWidth ? { w: el.offsetWidth, h: el.offsetHeight } : { w: 0, h: 0 });
+    const c = tam(caca), e = tam(equipe), r = tam(sessao);
+    const topo = cab ? Math.round(cab.getBoundingClientRect().bottom + 8) : BORDA;
+    const livreW = W - 2 * BORDA, livreH = H - topo - BORDA - SELO;
+    const temC = c.h > 0, temE = e.h > 0, temR = r.h > 0;
+    const baixo = [temE && e, temR && r].filter(Boolean);
+    // arranjo lado a lado
+    const ladoW = Math.max(c.w, baixo.reduce((t, p) => t + p.w, 0) + GAP * Math.max(0, baixo.length - 1));
+    const ladoH = (temC ? c.h + GAP : 0) + Math.max(0, ...baixo.map((p) => p.h));
+    // arranjo em coluna
+    const colW = Math.max(c.w, ...baixo.map((p) => p.w), 1);
+    const colH = (temC ? c.h + GAP : 0) + baixo.reduce((t, p) => t + p.h, 0) + GAP * Math.max(0, baixo.length - 1);
+    const escala = (w, h) => Math.min(livreW / Math.max(w, 1), livreH / Math.max(h, 1));
+    const sLado = escala(ladoW, ladoH), sCol = escala(colW, colH);
+    const lado = sLado >= sCol;
+    const s = Math.max(0.35, Math.min(3, lado ? sLado : sCol));
+    const bw = (lado ? ladoW : colW) * s, bh = (lado ? ladoH : colH) * s;
+    const x0 = Math.round((W - bw) / 2), y0 = Math.round(topo + Math.max(0, (livreH - bh) / 2));
+    const px = (n) => Math.round(n) + 'px';
+    const vars = { '--eco-s': String(Math.round(s * 1000) / 1000), '--eco-st': String(Math.min(1, Math.max(0.6, s))) };
+    let y = y0;
+    if (temC) { vars['--eco-now-x'] = px((W - c.w * s) / 2); vars['--eco-now-y'] = px(y); y += (c.h + GAP) * s; }
+    if (lado) {
+      const larg = (baixo.reduce((t, p) => t + p.w, 0) + GAP * Math.max(0, baixo.length - 1)) * s;
+      let x = (W - larg) / 2;
+      if (temE) { vars['--eco-team-x'] = px(x); vars['--eco-team-y'] = px(y); x += (e.w + GAP) * s; }
+      if (temR) { vars['--eco-run-x'] = px(x); vars['--eco-run-y'] = px(y); }
+    } else {
+      if (temE) { vars['--eco-team-x'] = px((W - e.w * s) / 2); vars['--eco-team-y'] = px(y); y += (e.h + GAP) * s; }
+      if (temR) { vars['--eco-run-x'] = px((W - r.w * s) / 2); vars['--eco-run-y'] = px(y); }
+    }
+    for (const [k, v] of Object.entries(vars)) if (html.style.getPropertyValue(k) !== v) html.style.setProperty(k, v);
   }
 
   // ---------- 2c) Voltar pro jogo sozinho ----------

@@ -1,50 +1,51 @@
 /* PokeDeck: modo Economia de energia.
    Só aparecem a Equipe (.pm-team), a Esta Sessão (.pm-run) e a caçada atual (.pm-now), centralizadas num
    fundo escuro, com o visual do próprio jogo. O mapa (#game canvas) some e o resto fica invisível.
-   É só CSS: nada é movido nem clicado no jogo. Ao desligar, o PokeDeck tira este CSS e tudo volta. */
+   É só CSS: nada é movido nem clicado no jogo. Ao desligar, o PokeDeck tira este CSS e tudo volta.
+   As posições e a escala (--eco-*) são medidas pelo PokeDeck na página (game-preload.js › encaixarEco),
+   pra preencher o quadro da conta, seja a tela inteira ou um quadradinho da tela dividida. */
 html.phx-eco, html.phx-eco body { background: radial-gradient(120% 90% at 50% 0%, #1b2133 0%, #0b0d14 70%) fixed !important; }
 html.phx-eco body { visibility: hidden !important; }
 html.phx-eco #game canvas { display: none !important; }
 html.phx-eco *, html.phx-eco *::before, html.phx-eco *::after { animation-play-state: paused !important; transition: none !important; }
 html.phx-eco body *:not(:is(.pm-team, .pm-run, .pm-now, .phx-eco-treinador) *)::before, html.phx-eco body *:not(:is(.pm-team, .pm-run, .pm-now, .phx-eco-treinador) *)::after { visibility: hidden !important; } /* ex.: o tracinho do botão "mais" do menu */
 
-/* A Equipe pode estar fechada (num popup escondido que abre pelo botão "Equipe"): no modo economia ela aparece. */
-/* (o jogo esconde o popup com html.idn .pm-time-pop[hidden]; e ele tem transform, que prenderia o painel dentro dele) */
+/* A Equipe pode estar fechada (num popup escondido que abre pelo botão "Equipe"): no modo economia ela aparece.
+   (o jogo esconde o popup com html.idn .pm-time-pop[hidden]; e ele tem transform, que prenderia o painel dentro dele) */
 html.phx-eco.phx-eco .pm-time-pop:has(.pm-team), html.phx-eco.phx-eco .pm-time-pop[hidden]:has(.pm-team) {
   display: block !important; transform: none !important; position: fixed !important; top: 0 !important; left: 0 !important; width: 0 !important; height: 0 !important; overflow: visible !important;
 }
-
+/* Com a página estreita (< 900 px, como num quadradinho da tela dividida), o jogo some com a coluna da direita
+   (display:none), onde mora a Esta Sessão. No modo economia ela continua existindo (invisível, só o painel aparece). */
+html.phx-eco.phx-eco :is(.pm-right, .pm-left):has(:is(.pm-run, .pm-team)), html.phx-eco.phx-eco .pm-mod:has(> :is(.pm-run, .pm-team)) { display: block !important; }
+html.phx-eco.phx-eco .pm-mod > :is(.pm-run, .pm-team) { display: block !important; }
 /* O jogo aumenta as colunas com zoom (ex.: 1.2), o que desalinha os painéis fixos: no modo economia, zoom 1. */
 html.phx-eco .pm-col { zoom: 1 !important; }
 
-/* Os três painéis: visíveis, sem clique, presos na tela. */
+/* Os três painéis: visíveis, sem clique, presos na tela e escalados pra preencher o quadro. */
 html.phx-eco.phx-eco :is(.pm-team, .pm-run, .pm-now) {
   visibility: visible !important; pointer-events: none !important;
   position: fixed !important; margin: 0 !important; z-index: 2147483000 !important; box-sizing: border-box !important;
+  zoom: 1 !important; /* o jogo aumenta a caçada com zoom em tela grande: aqui quem escala é o --eco-s */
+  transform: scale(var(--eco-s, 1)) !important; transform-origin: 0 0 !important; max-height: none !important; overflow: hidden !important;
   box-shadow: 0 10px 30px rgba(0, 0, 0, .55) !important;
 }
-html.phx-eco.phx-eco .pm-now  { top: var(--eco-topo) !important; left: 50% !important; transform: translateX(-50%) !important; width: max-content !important; max-width: 92vw !important; }
-html.phx-eco.phx-eco .pm-team { display: block !important; top: var(--eco-meio) !important; left: calc(50% - var(--eco-col) - 8px) !important; width: var(--eco-col) !important; max-height: calc(100vh - var(--eco-meio) - 12px) !important; overflow: hidden !important; }
-html.phx-eco.phx-eco .pm-run  { top: var(--eco-meio) !important; left: calc(50% + 8px) !important; width: var(--eco-col) !important; }
-html.phx-eco { --eco-topo: 64px; --eco-meio: 200px; --eco-col: 320px; }
+html.phx-eco.phx-eco .pm-now  { left: var(--eco-now-x, 8px) !important; top: var(--eco-now-y, 64px) !important; width: max-content !important; max-width: none !important; }
+html.phx-eco.phx-eco .pm-team { left: var(--eco-team-x, 8px) !important; top: var(--eco-team-y, 200px) !important; width: 320px !important; }
+html.phx-eco.phx-eco .pm-run  { left: var(--eco-run-x, 340px) !important; top: var(--eco-run-y, 200px) !important; width: 320px !important; }
+/* O aviso de ginásio ("Recomendado pro Brock · Ir") que o jogo põe na caçada não aparece na economia. */
+html.phx-eco.phx-eco .pm-now .pm-now-next { display: none !important; }
 
 /* A linha do treinador (nome, nível e ⏱) pequena lá em cima, quando o PokeDeck a encontra. */
 html.phx-eco .phx-eco-treinador {
   visibility: visible !important; pointer-events: none !important; position: fixed !important;
-  top: 10px !important; left: 50% !important; transform: translateX(-50%) !important; margin: 0 !important; z-index: 2147483000 !important;
-  width: max-content !important; max-width: 92vw !important;
+  top: 8px !important; left: 50% !important; transform: translateX(-50%) scale(var(--eco-st, 1)) !important; transform-origin: 50% 0 !important;
+  margin: 0 !important; z-index: 2147483000 !important; width: max-content !important; max-width: none !important;
 }
 html.phx-eco .phx-eco-treinador .header-character-name { max-width: none !important; overflow: visible !important; text-overflow: clip !important; }
 
-/* Telas estreitas (conta pequena na tela dividida): uma coluna só, um pouco menor. */
-@media (max-width: 680px) {
-  html.phx-eco { --eco-col: min(300px, 88vw); }
-  html.phx-eco.phx-eco .pm-team { left: 50% !important; transform: translateX(-50%) !important; }
-  html.phx-eco.phx-eco .pm-run  { left: 50% !important; transform: translateX(-50%) !important; top: calc(var(--eco-meio) + var(--eco-equipe, 360px) + 12px) !important; }
-}
-
 /* O selo do PokeDeck, pra ninguém achar que o jogo travou. */
 html.phx-eco body::after {
-  content: "🔋 Economia de energia · PokeDeck"; visibility: visible !important; position: fixed; bottom: 10px; left: 50%; transform: translateX(-50%);
-  font: 12px/1 system-ui, sans-serif; color: rgba(255, 255, 255, .45); z-index: 2147483000; pointer-events: none;
+  content: "🔋 Economia de energia · PokeDeck"; visibility: visible !important; position: fixed; bottom: 6px; left: 50%; transform: translateX(-50%);
+  font: 11px/1 system-ui, sans-serif; color: rgba(255, 255, 255, .4); z-index: 2147483000; pointer-events: none; white-space: nowrap;
 }

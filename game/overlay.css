@@ -55,3 +55,7 @@
   background: rgba(0, 0, 0, 0.28);
 }
 .phx-rec-run { margin-top: 6px; }
+
+/* O aviso de ginásio da caçada ("Recomendado pro Brock · Ir") só aparece quando a página é estreita (quadradinhos
+   da tela dividida) e toma o espaço do jogo: o PokeDeck esconde. Na tela larga o próprio jogo já não mostra. */
+.pm-now .pm-now-next { display: none !important; }

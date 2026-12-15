@@ -414,7 +414,7 @@ const ECO_JS = (on) => `(() => {
   }
   window.__phxEco.on = ${on ? 'true' : 'false'};
   document.documentElement.classList.toggle('phx-eco', ${on ? 'true' : 'false'});
-  if (!${on ? 'true' : 'false'}) for (const k of ['--eco-topo', '--eco-meio', '--eco-equipe']) document.documentElement.style.removeProperty(k);
+  if (!${on ? 'true' : 'false'}) for (const k of [...document.documentElement.style]) if (k.startsWith('--eco-')) document.documentElement.style.removeProperty(k);
   const nome = document.querySelector('.header-character-name');
   const linha = nome && (nome.closest('.pm-top > *, .header-character, .pm-trainer, header') || nome.parentElement);
   document.querySelectorAll('.phx-eco-treinador').forEach((el) => { if (el !== linha || !${on ? 'true' : 'false'}) el.classList.remove('phx-eco-treinador'); });
@@ -450,7 +450,12 @@ function aplicarFundo(id) {
   const wc = v.webContents, visivel = !!boundsDe(id) && win && win.isVisible() && !win.isMinimized();
   wc.setAudioMuted(a.muted !== false || (config.economia.fundoSemSom && !visivel));
   // No modo destaque, a conta grande usa o zoom dela; as pequenas, o zoom da tela dividida.
-  const zoom = config.grade && gameVisible && !(config.gradeModo === 'destaque' && id === destaqueId()) ? config.zoomGrade : a.zoom || 1;
+  let zoom = config.grade && gameVisible && !(config.gradeModo === 'destaque' && id === destaqueId()) ? config.zoomGrade : a.zoom || 1;
+  // Com a 🔋 num quadro estreito, o jogo trocaria pro layout compacto (abaixo de 900 px a Equipe vira uma tira e a
+  // Esta Sessão some). Diminuímos o zoom pra página ter pelo menos 920 px de largura; os painéis são ampliados
+  // de volta pelo encaixe da economia, então não ficam menores na tela.
+  const b = boundsDe(id);
+  if (querEco(a, visivel) && b && b.width > 0 && b.width / zoom < 920) zoom = Math.max(0.25, b.width / 920);
   if (Math.abs(wc.getZoomFactor() - zoom) > 0.001) wc.setZoomFactor(zoom);
   aplicarEco(id, querEco(a, visivel));
   const quer = config.economia.fundoSemAnimacao && !visivel && isGame(wc.getURL());
