@@ -63,7 +63,7 @@ function statusConta(l) {
 function cardConta(a) {
   const l = a.leitura || {};
   const [cls, txt] = statusConta(a.leitura);
-  const rec = l.local ? recordes[chave(l.local)] : null;
+  const rec = l.local ? recordes[`${a.id}|${chave(l.local)}`] : null;
   const xph = l.xphMedido || l.xphPainel;
   let recHtml = '';
   if (rec) {
@@ -93,7 +93,7 @@ function renderHome() {
   $('#home-add').disabled = state.accounts.length >= state.max;
   const top = Object.values(recordes).sort((a, b) => b.xph - a.xph).slice(0, 5);
   $('#home-top').innerHTML = top.length
-    ? top.map((r, i) => `<div class="item"><span class="rank">${i + 1}</span>${imgOk(r.img) ? `<img src="${esc(r.img)}" alt="">` : ''}<div class="grow"><b>${esc(r.local)}</b><small>${r.shiny ? '✦ ' : ''}${esc(r.pokemon)} ${esc(r.nivel || '')}${r.conta ? ` · ${esc(r.conta)}` : ''}</small></div><b style="color:var(--brand-2)">${nf(r.xph)} XP/h</b></div>`).join('')
+    ? top.map((r, i) => `<div class="item"><span class="rank">${i + 1}</span>${imgOk(r.img) ? `<img src="${esc(r.img)}" alt="">` : ''}<div class="grow"><b>${esc(r.local)}</b><small>${r.shiny ? '✦ ' : ''}${esc(r.pokemon)} ${esc(r.nivel || '')}${nomeConta(r) ? ` · ${esc(nomeConta(r))}` : ''}</small></div><b style="color:var(--brand-2)">${nf(r.xph)} XP/h</b></div>`).join('')
     : '<div class="empty">Ainda sem recordes. Cace 5 min num local que ele aparece aqui.</div>';
 }
 $('#home-add').addEventListener('click', async () => { await act('deck:add'); irPara('jogo'); });
@@ -144,9 +144,18 @@ function renderToolbar() {
 }
 
 // ---------- Recordes ----------
+// Nome de agora da conta do recorde (o recorde guarda o nome da época, para conta já removida).
+function nomeConta(r) {
+  const a = state && state.accounts.find((x) => x.id === r.contaId);
+  return a ? a.name : r.conta || '';
+}
 function renderRecordes() {
   const q = chave($('#rec-busca').value);
-  let lista = Object.entries(recordes).map(([k, r]) => ({ k, ...r }));
+  const sel = $('#rec-conta'), filtro = sel.value;
+  sel.innerHTML = `<option value="">Todas as contas</option>${state.accounts.map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}`;
+  sel.value = state.accounts.some((a) => a.id === filtro) ? filtro : '';
+  let lista = Object.entries(recordes).map(([k, r]) => ({ k, ...r, conta: nomeConta(r) }));
+  if (sel.value) lista = lista.filter((r) => r.contaId === sel.value);
   if (q) lista = lista.filter((r) => chave(`${r.local} ${r.pokemon}`).includes(q));
   const { col, dir } = ordem;
   lista.sort((a, b) => (typeof a[col] === 'number' ? (a[col] - b[col]) : String(a[col] || '').localeCompare(String(b[col] || ''), 'pt-BR')) * dir);
@@ -167,6 +176,7 @@ function renderRecordes() {
   $('#rec-tbl').querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => { recordes = await window.deck.invoke('deck:recorde:apagar', b.dataset.del); renderRecordes(); }));
 }
 $('#rec-busca').addEventListener('input', renderRecordes);
+$('#rec-conta').addEventListener('change', renderRecordes);
 $('#rec-exp').addEventListener('click', async () => { if (await window.deck.invoke('deck:recorde:exportar')) toast('Recordes salvos.'); });
 $('#rec-imp').addEventListener('click', async () => {
   const r = await window.deck.invoke('deck:recorde:importar');
@@ -181,7 +191,7 @@ function renderAjustes() {
     sw('aj-bandeja', state.bandeja, 'Fechar vai para a bandeja', 'O X esconde a janela e as contas continuam caçando. Para sair de vez, use o ícone na bandeja.'),
     sw('aj-pc', state.iniciarComPC, 'Abrir junto com o Windows', 'Abre escondido na bandeja, já com as contas caçando.'),
     sw('aj-nivel', state.avisos.nivel, 'Avisar quando subir de nível', 'Uma notificação do Windows com o nível novo.'),
-    sw('aj-rec', state.avisos.recorde, 'Avisar recorde novo', 'Quando uma conta bate o recorde de XP/h de um local.'),
+    sw('aj-shiny', state.avisos.shiny, 'Avisar quando capturar um shiny', 'Só os shinys que as suas contas pegam, não os que outras pessoas do servidor pegam.'),
     sw('aj-caiu', state.avisos.caiu, 'Avisar se uma conta sair do jogo', 'Se a página da conta ficar 2 min sem mostrar o jogo.'),
     `<div class="item"><div class="grow"><b>Apagar todos os recordes</b><small>Não dá para desfazer. Exporte antes se quiser guardar.</small></div><button class="btn ghost sm" id="aj-zerar">Apagar</button></div>`,
     `<div class="item"><div class="grow"><b>PokeDeck ${esc(state.versao)}</b><small>Até ${state.max} contas. Os logins ficam só neste PC.</small></div></div>`,
@@ -190,7 +200,7 @@ function renderAjustes() {
   on('#aj-bandeja', (v) => act('deck:settings', { bandeja: v }));
   on('#aj-pc', (v) => act('deck:settings', { iniciarComPC: v }));
   on('#aj-nivel', (v) => act('deck:settings', { avisos: { nivel: v } }));
-  on('#aj-rec', (v) => act('deck:settings', { avisos: { recorde: v } }));
+  on('#aj-shiny', (v) => act('deck:settings', { avisos: { shiny: v } }));
   on('#aj-caiu', (v) => act('deck:settings', { avisos: { caiu: v } }));
   $('#aj-zerar').addEventListener('click', async () => {
     const b = $('#aj-zerar');

@@ -7,8 +7,8 @@ App de PC (Windows e Linux) para o **Pokehunt**: suas contas do jogo num lugar s
 - **Contas:** até 4 contas, cada uma com o login separado (guardado só neste PC). Todas continuam caçando mesmo quando você está vendo outra ou com o app na bandeja.
 - **Início:** um cartão por conta com nível, XP/h, XP que falta, tempo e horário do próximo nível, local da caçada e pokémon em campo. Mostra também se você está batendo o recorde daquele local.
 - **Tempo pro próximo nível:** aparece no HUD do treinador dentro do jogo (⏱), nas abas e no Início.
-- **Recordes de XP/h:** depois de 5 min caçando num local, guarda o maior XP/h e o pokémon em campo. Aparece nos cartões da lista de caçadas, no painel da sessão e na aba Recordes (busca, ordenação, exportar e importar). Valem para todas as contas.
-- **Avisos do Windows:** subiu de nível, recorde novo e conta que saiu do jogo.
+- **Recordes de XP/h:** depois de 5 min caçando num local, guarda o maior XP/h e o pokémon em campo. Cada conta tem os seus. Aparece nos cartões da lista de caçadas, no painel da sessão e na aba Recordes (filtro por conta, busca, ordenação, exportar e importar).
+- **Avisos do Windows:** subiu de nível, shiny capturado (só os das suas contas) e conta que saiu do jogo.
 - **Bandeja e abrir com o Windows:** fechar a janela esconde na bandeja; dá para abrir escondido junto com o PC.
 - **Por conta:** zoom, som ligado/desligado, recarregar, renomear e mudar a ordem.
 

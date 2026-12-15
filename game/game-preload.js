@@ -1,7 +1,7 @@
 // PokeDeck — roda dentro de cada conta do Pokehunt (mundo isolado, como uma extensão).
 // 1) Tempo pro próximo nível no HUD do treinador (o content.js da extensão).
 // 2) Recorde de XP/h por local com o pokémon em campo (o recordes.js da extensão); os recordes ficam
-//    no app e valem para todas as contas.
+//    no app, e cada conta tem os seus. Também avisa o app quando esta conta captura um shiny.
 // 3) Uma leitura a cada poucos segundos para o Início do app (nível, XP/h, local, tempo pro nível...).
 // Só lê a tela e acrescenta etiquetas: nada é clicado nem enviado ao jogo.
 const { ipcRenderer } = require('electron');
@@ -245,6 +245,39 @@ const { ipcRenderer } = require('electron');
     run.appendChild(montarSelo(r, 'phx-rec-run'));
   }
 
+  // ---------- 2b) Shiny capturado por esta conta ----------
+  // O painel da sessão mostra as capturas como "12" ou "12 · ✦1" (.pm-stat.dex): o ✦ conta os shinys desta sessão.
+  // Quando ele sobe, a conta pegou um shiny. O nome vem do cartão que o jogo mostra na hora (.pm-fanfare.rare,
+  // "Shiny! Squirtle"). O cartão dourado de quando OUTRA pessoa do servidor pega um shiny é outro e não conta.
+  let shinyBase = null, ultimoCartao = null;
+  function shinysDaSessao() {
+    const b = document.querySelector('.pm-run .pm-stat.dex b');
+    if (!b) return null;
+    const m = b.textContent.match(/✦\s*(\d+)/);
+    return m ? Number(m[1]) : 0;
+  }
+  function olharCartoes() {
+    for (const c of document.querySelectorAll('.pm-fanfare.rare:not([data-phx]), .pm-fanfare.gold:not([data-phx])')) {
+      c.dataset.phx = '1';
+      const t = ((c.querySelector('.pm-fanfare-text strong') || {}).textContent || '').trim();
+      if (!/shiny/i.test(t)) continue;
+      const art = c.querySelector('.pm-fanfare-art, img.to');
+      ultimoCartao = { nome: t.replace(/^[^!]*!\s*/, '').trim(), img: art ? art.src : '', t: Date.now() };
+    }
+  }
+  function vigiarShiny() {
+    olharCartoes();
+    const n = shinysDaSessao();
+    if (n === null) return;
+    if (shinyBase === null || n < shinyBase) { shinyBase = n; return; } // primeira leitura ou sessão nova
+    if (n === shinyBase) return;
+    const qtd = n - shinyBase;
+    shinyBase = n;
+    const c = ultimoCartao && Date.now() - ultimoCartao.t < 15000 ? ultimoCartao : null;
+    ultimoCartao = null;
+    ipcRenderer.send('game:shiny', { qtd, nome: c ? c.nome : '', img: c ? c.img : '', local: localAtual() });
+  }
+
   // ---------- 3) Leitura para o app ----------
   function enviarLeitura() {
     const chip = findChip(), tr = lerTreinador(chip), sessao = lerSessao(), poke = pokemonEmCampo(), local = localAtual();
@@ -267,6 +300,7 @@ const { ipcRenderer } = require('electron');
       queueMicrotask(() => { agendado = false; mostrarNaSessao(); mostrarNosCartoes(); });
     }).observe(document.documentElement, { childList: true, subtree: true });
     setInterval(() => { try { tickEta(); } catch {} }, 1000);
+    setInterval(() => { try { vigiarShiny(); } catch {} }, 1000);
     setInterval(() => { if (!carregado) return; try { registrar(); mostrarNosCartoes(); mostrarNaSessao(); } catch {} }, 2000);
     setInterval(() => { try { enviarLeitura(); } catch {} }, 5000);
     setTimeout(() => { try { enviarLeitura(); } catch {} }, 1500);

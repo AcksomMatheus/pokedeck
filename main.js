@@ -49,13 +49,55 @@ const DEFAULT_CONFIG = {
   selected: 'a1',
   bandeja: true,          // fechar a janela esconde na bandeja (o jogo continua)
   iniciarComPC: false,
-  avisos: { nivel: true, recorde: true, caiu: true },
+  avisos: { nivel: true, shiny: true, caiu: true },
   janela: null,
 };
 let config;
-let recordes = {};       // chave do local -> { local, xph, rotulo, minutos, pokemon, nivel, shiny, img, quando, conta }
+// Recordes são de cada conta: "<id da conta>|<local>" -> { local, xph, rotulo, minutos, pokemon, nivel, shiny, img, quando, contaId, conta }
+let recordes = {};
 function saveConfig() { writeJson('pokedeck.json', config); }
 function saveRecordes() { writeJson('recordes.json', { recordes }); }
+const chaveLocal = (nome) => String(nome || '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').slice(0, 80);
+const localDaChave = (k) => (k.includes('|') ? k.slice(k.indexOf('|') + 1) : k);
+// Só os recordes de uma conta, pela chave do local (o que a página do jogo usa).
+function recordesDa(id) {
+  const out = {};
+  for (const [k, r] of Object.entries(recordes)) if (r.contaId === id) out[localDaChave(k)] = r;
+  return out;
+}
+function avisarRecordes() {
+  for (const [id, v] of views) if (!v.webContents.isDestroyed()) v.webContents.send('deck:recordes', recordesDa(id));
+  send('deck:recordes', recordes);
+}
+// Dono de um recorde vindo de arquivo antigo ou importado: a conta com esse id, senão com esse nome, senão a aberta.
+function donoDe(r) {
+  const porId = r.contaId && account(r.contaId);
+  if (porId) return porId;
+  return config.accounts.find((a) => r.conta && a.name === r.conta) || account(config.selected) || config.accounts[0];
+}
+// Junta um recorde na conta certa; devolve true se entrou (novo ou maior que o de lá).
+function juntarRecorde(v, chaveDoLocal) {
+  if (!v || typeof v !== 'object' || !v.local || !(Number(v.xph) > 0)) return false;
+  const a = donoDe(v);
+  if (!a) return false;
+  const k = `${a.id}|${chaveLocal(chaveDoLocal || v.local)}`;
+  if (recordes[k] && recordes[k].xph >= v.xph) return false;
+  recordes[k] = { ...v, xph: Math.round(v.xph), contaId: a.id, conta: a.name };
+  return true;
+}
+function renomearRecordes(a) {
+  let mudou = false;
+  for (const r of Object.values(recordes)) if (r.contaId === a.id && r.conta !== a.name) { r.conta = a.name; mudou = true; }
+  if (mudou) { saveRecordes(); avisarRecordes(); }
+}
+// 0.1.0 guardava um recorde por local para todas as contas: cada um vai para a conta que o fez.
+function migrarRecordes() {
+  const velhos = Object.entries(recordes).filter(([k]) => !k.includes('|'));
+  if (!velhos.length) return;
+  for (const [k] of velhos) delete recordes[k];
+  for (const [k, r] of velhos) juntarRecorde(r && { ...r, contaId: undefined }, localDaChave(k));
+  saveRecordes();
+}
 
 // ---------- Janela ----------
 let win = null, tray = null, quitting = false;
@@ -195,7 +237,7 @@ function onLeitura(id, l) {
   const antes = leituras.get(id);
   l.em = Date.now();
   leituras.set(id, l);
-  if (l.nick && a.name !== l.nick && a.autoNome !== false && /^Conta \d+$/.test(a.name)) { a.name = l.nick.slice(0, 24); saveConfig(); }
+  if (l.nick && a.name !== l.nick && a.autoNome !== false && /^Conta \d+$/.test(a.name)) { a.name = l.nick.slice(0, 24); saveConfig(); renomearRecordes(a); }
   if (antes && l.nivel && antes.nivel && Number(l.nivel) > Number(antes.nivel) && config.avisos.nivel)
     notify(`${a.name} subiu de nível!`, `Agora no nível ${l.nivel}.`);
   // Caiu: a conta estava logada e parou de mostrar o jogo por 2 min seguidos.
@@ -209,22 +251,31 @@ function onLeitura(id, l) {
 }
 
 function onRecorde(id, r) {
-  if (!r || !r.local || !(r.xph > 0)) return false;
-  const k = String(r.chave || r.local).slice(0, 80);
+  const a = account(id);
+  if (!a || !r || !r.local || !(r.xph > 0)) return false;
+  const k = `${id}|${chaveLocal(r.chave || r.local)}`;
   const atual = recordes[k];
   if (atual && atual.xph >= r.xph) return false;
-  const a = account(id);
   recordes[k] = {
     local: String(r.local).slice(0, 80), xph: Math.round(r.xph), rotulo: String(r.rotulo || 'XP/h').slice(0, 30), minutos: r.minutos | 0,
     pokemon: String(r.pokemon || '?').slice(0, 40), nivel: String(r.nivel || '').slice(0, 20), shiny: !!r.shiny,
     img: /^(https?:|data:image\/)/.test(r.img || '') ? String(r.img).slice(0, 2000) : '', quando: Date.now(),
-    conta: a ? a.name : '',
+    contaId: id, conta: a.name,
   };
   saveRecordes();
-  for (const v of views.values()) if (!v.webContents.isDestroyed()) v.webContents.send('deck:recordes', recordes);
-  send('deck:recordes', recordes);
-  if (config.avisos.recorde && atual) notify(`Novo recorde em ${recordes[k].local}`, `${recordes[k].xph.toLocaleString('pt-BR')} XP/h com ${recordes[k].pokemon} (antes: ${atual.xph.toLocaleString('pt-BR')})`);
+  avisarRecordes();
   return true;
+}
+
+// Shiny capturado pela própria conta: o contador ✦ do painel da sessão subiu.
+// (O cartão dourado que o servidor mostra quando OUTRA pessoa pega um shiny não conta.)
+function onShiny(id, s) {
+  const a = account(id);
+  if (!a || !s || !config.avisos.shiny) return;
+  const nome = String(s.nome || '').trim().slice(0, 40);
+  const qtd = Math.max(1, Math.min(99, s.qtd | 0));
+  const oque = nome ? `um ${nome} shiny` : qtd > 1 ? `${qtd} shinys` : 'um shiny';
+  notify(`✦ ${a.name} capturou ${oque}!`, s.local ? `Em ${String(s.local).slice(0, 80)}.` : 'Confira na conta.');
 }
 
 const idOfSender = (wc) => { for (const [id, v] of views) if (v.webContents === wc) return id; return null; };
@@ -234,7 +285,8 @@ function setupIpc() {
   // Vindos das páginas do jogo
   ipcMain.on('game:leitura', (e, l) => { const id = idOfSender(e.sender); if (id) onLeitura(id, l); });
   ipcMain.on('game:recorde', (e, r) => { const id = idOfSender(e.sender); if (id) onRecorde(id, r); });
-  ipcMain.handle('game:recordes', () => recordes);
+  ipcMain.handle('game:recordes', (e) => { const id = idOfSender(e.sender); return id ? recordesDa(id) : {}; });
+  ipcMain.on('game:shiny', (e, sh) => { const id = idOfSender(e.sender); if (id) onShiny(id, sh); });
 
   // Vindos da tela do app
   ipcMain.handle('deck:state', () => snapshot());
@@ -266,7 +318,7 @@ function setupIpc() {
     layout();
     return snapshot();
   });
-  ipcMain.handle('deck:rename', (_e, id, name) => { const a = account(id); if (a && String(name || '').trim()) { a.name = String(name).trim().slice(0, 24); a.autoNome = false; saveConfig(); } return snapshot(); });
+  ipcMain.handle('deck:rename', (_e, id, name) => { const a = account(id); if (a && String(name || '').trim()) { a.name = String(name).trim().slice(0, 24); a.autoNome = false; saveConfig(); renomearRecordes(a); } return snapshot(); });
   ipcMain.handle('deck:mute', (_e, id, muted) => { const a = account(id); const v = views.get(id); if (a) { a.muted = !!muted; saveConfig(); if (v) v.webContents.setAudioMuted(a.muted); } return snapshot(); });
   ipcMain.handle('deck:zoom', (_e, id, z) => { const a = account(id); const v = views.get(id); if (a) { a.zoom = Math.max(0.5, Math.min(1.5, Number(z) || 1)); saveConfig(); if (v) v.webContents.setZoomFactor(a.zoom); } return snapshot(); });
   ipcMain.handle('deck:reload', (_e, id) => { const v = views.get(id); if (v) v.webContents.loadURL(GAME); return snapshot(); });
@@ -279,7 +331,7 @@ function setupIpc() {
     if (s && typeof s === 'object') {
       if ('bandeja' in s) config.bandeja = !!s.bandeja;
       if ('iniciarComPC' in s) { config.iniciarComPC = !!s.iniciarComPC; try { app.setLoginItemSettings({ openAtLogin: config.iniciarComPC, args: ['--escondido'] }); } catch {} }
-      if (s.avisos && typeof s.avisos === 'object') for (const k of ['nivel', 'recorde', 'caiu']) if (k in s.avisos) config.avisos[k] = !!s.avisos[k];
+      if (s.avisos && typeof s.avisos === 'object') for (const k of ['nivel', 'shiny', 'caiu']) if (k in s.avisos) config.avisos[k] = !!s.avisos[k];
       saveConfig();
     }
     return snapshot();
@@ -287,7 +339,7 @@ function setupIpc() {
   ipcMain.handle('deck:recorde:apagar', (_e, k) => {
     if (k === '*') recordes = {}; else delete recordes[k];
     saveRecordes();
-    for (const v of views.values()) if (!v.webContents.isDestroyed()) v.webContents.send('deck:recordes', recordes);
+    avisarRecordes();
     return recordes;
   });
   ipcMain.handle('deck:recorde:exportar', async () => {
@@ -302,12 +354,9 @@ function setupIpc() {
     let dados = {};
     try { const j = JSON.parse(fs.readFileSync(r.filePaths[0], 'utf8')); dados = j.recordes || j.phxRecordes || j; } catch { return { recordes, novos: 0, erro: 'Arquivo inválido.' }; }
     let novos = 0;
-    for (const [k, v] of Object.entries(dados || {})) {
-      if (!v || !v.local || !(v.xph > 0)) continue;
-      if (!recordes[k] || recordes[k].xph < v.xph) { recordes[k] = { ...v, xph: Math.round(v.xph) }; novos++; }
-    }
+    for (const [k, v] of Object.entries(dados || {})) if (juntarRecorde(v, localDaChave(k))) novos++;
     saveRecordes();
-    for (const v of views.values()) if (!v.webContents.isDestroyed()) v.webContents.send('deck:recordes', recordes);
+    avisarRecordes();
     return { recordes, novos };
   });
   ipcMain.handle('deck:abrirJogoNoNavegador', () => shell.openExternal(GAME));
@@ -320,10 +369,12 @@ app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(
 app.whenReady().then(() => {
   config = readJson('pokedeck.json', DEFAULT_CONFIG);
   config.avisos = { ...DEFAULT_CONFIG.avisos, ...(config.avisos || {}) };
+  delete config.avisos.recorde; // o aviso de recorde novo saiu na 0.1.1
   if (!Array.isArray(config.accounts) || !config.accounts.length) config.accounts = DEFAULT_CONFIG.accounts.map((a) => ({ ...a }));
   config.accounts = config.accounts.slice(0, MAX_ACCOUNTS);
   if (!account(config.selected)) config.selected = config.accounts[0].id;
   recordes = readJson('recordes.json', { recordes: {} }).recordes || {};
+  migrarRecordes();
   setupIpc();
   createWindow();
   try { createTray(); } catch {}
