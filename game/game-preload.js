@@ -497,25 +497,40 @@ const { ipcRenderer, webFrame } = require('electron');
       })();
       return achando;
     }
-    function listar(q, ms) {
+    // Uma consulta. O jogo espera pelo menos 330 ms entre consultas e, sem resposta em 5 s, tenta de novo (até 2
+    // vezes): aqui é igual, só que mais devagar, com 1,5 s entre consultas e 6 s de espera.
+    let ultimaQ = 0;
+    const ESPACO_MS = 1500, ESPERA_MS = 6000, TENTATIVAS = 3;
+    async function listar1(q) {
+      const falta = ultimaQ + ESPACO_MS - Date.now();
+      if (falta > 0) await new Promise((r) => setTimeout(r, falta));
+      ultimaQ = Date.now();
       return new Promise((ok) => {
         const k = chave(q);
         const fim = (ev) => { clearTimeout(t); ok(ev); };
-        const t = setTimeout(() => { esperas.set(k, (esperas.get(k) || []).filter((fn) => fn !== fim)); ok(null); }, ms);
+        const t = setTimeout(() => { esperas.set(k, (esperas.get(k) || []).filter((fn) => fn !== fim)); ok(null); }, ESPERA_MS);
         esperas.set(k, [...(esperas.get(k) || []), fim]);
         inst.send({ type: 'poke-action', action: { op: 'mk-list', ...q } });
       });
+    }
+    async function listar(q) {
+      for (let i = 1; i <= TENTATIVAS; i++) {
+        if (!inst.connected) return { erro: 'a conexão do jogo caiu' };
+        const ev = await listar1(q);
+        if (ev) return { ev, tentativas: i };
+      }
+      return { erro: `o jogo não respondeu a lista (${TENTATIVAS} tentativas, ${ESPERA_MS / 1000} s cada)` };
     }
     const linha = (r) => ({ id: Number(r.id), sp: String(r.sp || ''), price: Number(r.price), cur: r.cur ? String(r.cur) : '', lv: r.lv ? Number(r.lv) : null, tier: tierFn(r) || '', shiny: !!r.sh, mine: !!r.mine });
     document.addEventListener('pokedeck:sn:q', async (e) => {
       let p; try { p = JSON.parse(e.detail); } catch { return; }
       try {
         if (p.op === 'pronto') { await achar(); return responder({ n: p.n, ok: !!(inst && tierFn), erro }); }
-        if (!inst || !tierFn || !inst.connected) return responder({ n: p.n, erro: !inst ? (erro || 'ainda ligando') : !inst.connected ? 'a conexão do jogo caiu' : erro });
+        if (!inst || !tierFn || !inst.connected) return responder({ n: p.n, repetir: true, erro: !inst ? (erro || 'ainda ligando') : !inst.connected ? 'a conexão do jogo caiu' : erro });
         if (p.op === 'listar') {
-          const ev = await listar({ sp: p.sp, shiny: !!p.shiny, sort: 'price', page: 0 }, 8000);
-          if (!ev) return responder({ n: p.n, erro: 'o jogo não respondeu a lista' });
-          return responder({ n: p.n, rows: ev.rows.filter((r) => !r.good).map(linha) });
+          const r = await listar({ sp: p.sp, shiny: !!p.shiny, sort: 'price', page: 0 });
+          if (r.erro) return responder({ n: p.n, erro: r.erro, repetir: true });
+          return responder({ n: p.n, rows: r.ev.rows.filter((x) => !x.good).map(linha), tentativas: r.tentativas });
         }
         if (p.op === 'comprar') {
           const desde = Date.now();
@@ -548,7 +563,7 @@ const { ipcRenderer, webFrame } = require('electron');
       if (snMercadoNaTela()) return snResponder(q.n, { erro: 'o Mercado está aberto na tela: olho na próxima' });
       const falta = await snFundoPronto();
       if (!falta) {
-        const r = await snFundo('listar', { sp: q.sp, shiny: q.shiny === 'sim' });
+        const r = await snFundo('listar', { sp: q.sp, shiny: q.shiny === 'sim' }, 40000);
         if (r.erro) return snResponder(q.n, { erro: r.erro });
         return snResponder(q.n, { rows: r.rows.filter((x) => x.cur === ''), saldo: sn.saldo(), modo: 'fundo' });
       }
@@ -578,13 +593,14 @@ const { ipcRenderer, webFrame } = require('electron');
     } catch (e) { snResponder(q.n, { lista: null, erro: String((e && e.message) || e).slice(0, 120) }); }
   });
   ipcRenderer.on('sniper:comprar', async (_e, q) => {
-    if (snOcupado) return snResponder(q.n, { ok: false, motivo: 'ocupado' });
+    if (snOcupado) return snResponder(q.n, { ok: false, repetir: true, motivo: 'a página estava ocupada' });
     snOcupado = true;
     try {
       if (q.modo === 'fundo') {
         // Confere de novo, na hora, com uma lista nova: o anúncio tem que estar lá igualzinho.
-        const r = await snFundo('listar', { sp: q.sp, shiny: !!q.soShiny });
-        if (r.erro) return snResponder(q.n, { ok: false, motivo: r.erro });
+        const r = await snFundo('listar', { sp: q.sp, shiny: !!q.soShiny }, 40000);
+        // Sem a conferência não compra: fica pra próxima rodada, se o anúncio ainda estiver lá.
+        if (r.erro) return snResponder(q.n, { ok: false, repetir: true, motivo: 'não deu pra conferir o anúncio antes de comprar: ' + r.erro });
         const x = (r.rows || []).find((l) => l.id === Number(q.id));
         if (!x) return snResponder(q.n, { ok: false, motivo: 'o anúncio sumiu' });
         if (x.price !== Number(q.price) || x.cur !== '' || x.mine || x.tier !== String(q.tier || '').toUpperCase() || x.shiny !== !!q.shiny || sn.norm(x.sp) !== sn.norm(q.sp)) {
@@ -596,7 +612,7 @@ const { ipcRenderer, webFrame } = require('electron');
         const c = await snFundo('comprar', { id: x.id, price: x.price });
         const depois = await sn.ate(() => { const v = sn.saldo(); return Number.isFinite(v) && antes - v >= x.price * 0.99 ? v : 0; }, 10000, 400);
         if (depois) return snResponder(q.n, { ok: true, saldo: depois });
-        const de = await snFundo('listar', { sp: q.sp, shiny: !!q.soShiny });
+        const de = await snFundo('listar', { sp: q.sp, shiny: !!q.soShiny }, 40000);
         const aindaLa = !de.erro && (de.rows || []).some((l) => l.id === x.id);
         const ev = ((c && c.eventos) || []).map((e) => e.kind).filter(Boolean).join(', ');
         return snResponder(q.n, { ok: false, motivo: aindaLa ? 'o jogo não confirmou a compra' + (ev ? ' (' + ev + ')' : '') : 'alguém comprou antes' });

@@ -35,7 +35,10 @@ function criarSniper(ctx) {
   const run = (id) => { if (!rt.has(id)) rt.set(id, { status: 'desligado', proximaEm: 0, timer: null, vez: 0, ocupado: false }); return rt.get(id); };
   const virarDia = (c) => { if (c.dia.data !== hoje()) c.dia = { data: hoje(), gasto: 0, porAlvo: {} }; };
   const anotar = (id, h) => { const a = account(id); dados.hist.unshift({ em: Date.now(), conta: id, nome: a ? a.name : '', ...h }); dados.hist = dados.hist.slice(0, 300); salvar(); };
-  const jaVisto = (anuncio) => dados.hist.some((h) => h.anuncio === anuncio && ['comprou', 'simulou', 'falhou'].includes(h.tipo));
+  // Anúncio que já foi comprado, simulado ou que falhou de vez não é tentado de novo. Falha passageira (o jogo não
+  // respondeu, página ocupada) não conta: tenta de novo na próxima rodada se ele ainda estiver lá.
+  const PASSAGEIRA = /não respondeu|sem resposta|ocupad|conexão do jogo caiu|não deu pra conferir/;
+  const jaVisto = (anuncio) => dados.hist.some((h) => h.anuncio === anuncio && (h.tipo === 'comprou' || h.tipo === 'simulou' || (h.tipo === 'falhou' && !PASSAGEIRA.test(h.motivo || ''))));
   // ---- Lista de pokémon pro seletor do alvo ----
   // Vem com o app (especies.json, tirada dos dados do jogo) e é atualizada uma vez por dia lendo os arquivos
   // que a página do jogo já carregou (do cache dela, sem consultar o Mercado). "No Mercado" = espécies que
@@ -123,7 +126,7 @@ function criarSniper(ctx) {
       comprando = true;
       try {
         mudar(id, `comprando ${desc}...`);
-        const cp = await pedir(wc, 'sniper:comprar', { id: x.id, sp: x.sp, tier: x.tier, shiny: !!x.shiny, price: x.price, modo: res.modo, soShiny: alvo.shiny === 'sim', reserva: c.reserva }, 40000);
+        const cp = await pedir(wc, 'sniper:comprar', { id: x.id, sp: x.sp, tier: x.tier, shiny: !!x.shiny, price: x.price, modo: res.modo, soShiny: alvo.shiny === 'sim', reserva: c.reserva }, 150000);
         if (cp && cp.ok) {
           c.dia.gasto += x.price; c.dia.porAlvo[alvo.id] = feitas + 1;
           anotar(id, { tipo: 'comprou', anuncio: x.id, alvo: alvo.id, desc, preco: x.price });
@@ -131,7 +134,10 @@ function criarSniper(ctx) {
           notify(`🎯 ${a.name} comprou`, `${desc}. Hoje: ${nf(c.dia.gasto)} de ${nf(c.limiteDia)}.`);
           mudar(id, `comprou ${desc}`);
           if (c.dia.gasto >= c.limiteDia) notify(`🎯 Sniper de ${a.name} parou`, `Chegou no limite do dia (${nf(c.limiteDia)} PokeGold).`);
-        } else if (!cp || cp.motivo === 'o jogo não confirmou a compra') {
+        } else if (cp && cp.repetir) {
+          anotar(id, { tipo: 'adiou', anuncio: x.id, alvo: alvo.id, desc, motivo: cp.motivo + '. Não comprei; tento de novo na próxima olhada.' });
+          mudar(id, `vai tentar de novo: ${desc}`);
+        } else if (!cp || String(cp.motivo || '').startsWith('o jogo não confirmou a compra')) {
           // Não dá pra saber se comprou: conta o gasto por segurança e desliga o Sniper desta conta.
           c.dia.gasto += x.price; c.dia.porAlvo[alvo.id] = feitas + 1;
           anotar(id, { tipo: 'falhou', anuncio: x.id, alvo: alvo.id, desc, motivo: 'sem confirmação do jogo: confira no Histórico de compras' });

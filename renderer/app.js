@@ -614,7 +614,7 @@ function renderSniper() {
   if (!state.accounts.some((a) => a.id === snConta)) snConta = (state.accounts[0] || {}).id || null;
   if (!snConta) { el.innerHTML = '<div class="card">Adicione uma conta primeiro.</div>'; return; }
   const c = snDe(snConta);
-  const nomeTipo = { comprou: '✅ comprou', simulou: '🧪 compraria', pulou: '⏭ pulou', falhou: '⚠️ não comprou' };
+  const nomeTipo = { comprou: '✅ comprou', simulou: '🧪 compraria', pulou: '⏭ pulou', falhou: '⚠️ não comprou', adiou: '⏳ tenta de novo' };
   el.innerHTML = `
     <div class="sn-contas" id="sn-contas">${state.accounts.map((a) => `<button class="tab${a.id === snConta ? ' on' : ''}" data-conta="${esc(a.id)}"><i class="dot sn-dot"></i>${esc(a.name)}</button>`).join('')}
       <span class="tabs-fill"></span><button class="btn perigo sm" id="sn-todos" hidden>⏹ Desligar todos</button></div>
