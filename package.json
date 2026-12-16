@@ -1,7 +1,7 @@
 {
   "name": "pokedeck",
   "productName": "PokeDeck",
-  "version": "0.4.7",
+  "version": "0.5.0",
   "description": "Pokehunt num app só: suas contas, tempo pro próximo nível e recordes de XP/h por local.",
   "author": "AcksomMatheus",
   "license": "MIT",
@@ -24,6 +24,7 @@
     },
     "files": [
       "main.js",
+      "sniper.js",
       "preload.js",
       "game/**/*",
       "renderer/**/*",

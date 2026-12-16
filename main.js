@@ -227,7 +227,7 @@ function snapshot() {
     accounts: config.accounts.map((a) => ({ ...a, leitura: leituras.get(a.id) || null, logadoDesde: logadoDesde.get(a.id) || null, memMb: memoria.get(a.id) || null, shinys: shinysDaConta(a.id), carregando: recarregando.has(a.id), limpando: limpandoAgora === a.id ? 'agora' : filaLimpar.some((f) => f.id === a.id) ? 'fila' : null })),
     selected: config.selected, max: MAX_ACCOUNTS, principal: config.principal,
     bandeja: config.bandeja, iniciarComPC: config.iniciarComPC, avisos: config.avisos,
-    grade: config.grade, zoomGrade: config.zoomGrade, gradeModo: config.gradeModo, destaque: destaqueId(), vigia: config.vigia, economia: config.economia,
+    grade: config.grade, zoomGrade: config.zoomGrade, gradeModo: config.gradeModo, destaque: destaqueId(), vigia: config.vigia, economia: config.economia, sniper: sniper ? sniper.snapshot() : null,
     versao: app.getVersion(),
   };
 }
@@ -279,6 +279,7 @@ function createTray() {
     { label: 'Abrir o PokeDeck', click: showWin },
     { label: '⟳ Recarregar todas as contas', click: recarregarTodas },
     { label: '🧹 Limpar a memória de todas', click: () => limparTodas() },
+    ...(sniper && sniper.algumLigado ? [{ label: '⏹ Desligar todos os Snipers', click: () => { sniper.desligarTodos(); tray.setContextMenu(menu()); } }] : []),
     { type: 'separator' },
     ...config.accounts.map((a) => { const l = leituras.get(a.id); return { label: `${a.name}: ${l && l.eta ? '⏱ ' + l.eta : l && l.logado ? 'caçando' : 'sem leitura'}`, enabled: false }; }),
     { type: 'separator' },
@@ -414,6 +415,9 @@ const ECO_CSS = fs.readFileSync(path.join(__dirname, 'game', 'eco.css'), 'utf8')
 const ecoCss = new Map(); // id -> chave do CSS inserido (null enquanto insere)
 // Tamanho máximo dos painéis da 🔋 na tela (1 = o tamanho do jogo com zoom 100%). Nos quadros pequenos eles
 // ficam menores que isso (cabem no quadro); o limite só segura o quadro grande e a conta sozinha.
+// 🎯 Sniper do Mercado (sniper.js): começa desligado; a aba Sniper liga.
+const { criarSniper } = require('./sniper');
+let sniper = null;
 const ECO_MAX = { pequeno: 0.7, medio: 0.9, grande: 1.3 };
 const ECO_JS = (on) => `(() => {
   if (!window.__phxEco) {
@@ -730,7 +734,7 @@ function setupIpc() {
     if (r.response !== 0) return snapshot();
     closeAccount(id);
     config.accounts = config.accounts.filter((x) => x.id !== id);
-    memoria.delete(id); logadoDesde.delete(id); semAnimacao.delete(id); ecoCss.delete(id);
+    memoria.delete(id); logadoDesde.delete(id); if (sniper) sniper.contaSaiu(id); semAnimacao.delete(id); ecoCss.delete(id);
     fixarPrincipal();
     if (config.selected === id) config.selected = config.accounts[0] ? config.accounts[0].id : null;
     saveConfig();
@@ -831,6 +835,7 @@ app.whenReady().then(() => {
   if (!diario.dias || typeof diario.dias !== 'object') diario = { dias: {} };
   setupIpc();
   setupIpcAtualizacao();
+  sniper = criarSniper({ ipcMain, readJson, writeJson, notify, pushState, snapshotGeral: () => snapshot(), account, views, leituras, idOfSender, onCompra: (c, x) => { somarDiario(c, 'sniperCompras', 1); somarDiario(c, 'sniperGasto', Number(x.price) || 0); } });
   createWindow();
   try { createTray(); } catch {}
   win.on('resize', layout);

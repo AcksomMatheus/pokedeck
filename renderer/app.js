@@ -540,6 +540,85 @@ function renderAjustes() {
   });
 }
 
+// ---------- 🎯 Sniper ----------
+// Configurado conta por conta (sniper.js no processo principal). Aqui: a conta escolhida, os alvos dela, as travas,
+// o status e o histórico de todas.
+let snConta = null;
+const fmtGold = (n) => (Number(n) || 0).toLocaleString('pt-BR');
+const quando = (t) => new Date(t).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+const snDe = (id) => (state.sniper && state.sniper.contas[id]) || (state.sniper && state.sniper.padrao) || null;
+function linhaAlvo(x, tiers) {
+  return `<tr data-alvo="${esc(x.id)}">
+    <td><label class="switch"><input type="checkbox" data-f="on"${x.on ? ' checked' : ''}><span></span></label></td>
+    <td><input data-f="sp" value="${esc(x.sp)}" placeholder="ex.: Dratini" maxlength="40"></td>
+    <td><select data-f="tierMin"><option value="">qualquer</option>${[...tiers].reverse().map((t) => `<option value="${t}"${x.tierMin === t ? ' selected' : ''}>${t} ou melhor</option>`).join('')}</select></td>
+    <td><select data-f="shiny">${[['tanto', 'tanto faz'], ['sim', 'só shiny'], ['nao', 'sem shiny']].map(([v, t]) => `<option value="${v}"${x.shiny === v ? ' selected' : ''}>${t}</option>`).join('')}</select></td>
+    <td><input data-f="precoMax" type="number" min="1" step="1000" value="${x.precoMax}"></td>
+    <td><input data-f="maxDia" type="number" min="1" max="50" value="${x.maxDia}"></td>
+    <td><button class="icon-btn mini" data-tirar title="Tirar este alvo">✕</button></td></tr>`;
+}
+function lerAlvos() {
+  return [...document.querySelectorAll('#sniper tr[data-alvo]')].map((tr) => {
+    const v = (f) => tr.querySelector(`[data-f="${f}"]`);
+    return { id: tr.dataset.alvo, on: v('on').checked, sp: v('sp').value, tierMin: v('tierMin').value, shiny: v('shiny').value, precoMax: Number(v('precoMax').value), maxDia: Number(v('maxDia').value) };
+  });
+}
+function renderSniperVivo() {
+  if (!state || !state.sniper || !snConta) return;
+  const c = snDe(snConta);
+  const b = $('#sn-ligar'); if (b) { b.textContent = c.ligado ? '⏹ Desligar o Sniper desta conta' : '▶ Ligar o Sniper desta conta'; b.classList.toggle('perigo', !!c.ligado); }
+  const st = $('#sn-status'); if (st) st.textContent = (c.status || 'desligado') + (c.ligado && c.proximaEm ? ` · próxima olhada em ${Math.max(0, Math.round((c.proximaEm - Date.now()) / 1000))} s` : '');
+  const g = $('#sn-gasto'); if (g) g.textContent = `Hoje: ${fmtGold(c.dia ? c.dia.gasto : 0)} de ${fmtGold(c.limiteDia)} PokeGold${c.simular ? ' · modo simular (não compra)' : ''}`;
+  for (const p of document.querySelectorAll('#sn-contas [data-conta]')) { const x = snDe(p.dataset.conta); p.classList.toggle('ligado', !!(x && x.ligado)); }
+  const t = $('#sn-todos'); if (t) t.hidden = !state.sniper.algumLigado;
+}
+function renderSniper() {
+  const sn = state && state.sniper, el = $('#sniper'); if (!sn || !el) return;
+  if (!state.accounts.some((a) => a.id === snConta)) snConta = (state.accounts[0] || {}).id || null;
+  if (!snConta) { el.innerHTML = '<div class="card">Adicione uma conta primeiro.</div>'; return; }
+  const c = snDe(snConta);
+  const nomeTipo = { comprou: '✅ comprou', simulou: '🧪 compraria', pulou: '⏭ pulou', falhou: '⚠️ não comprou' };
+  el.innerHTML = `
+    <div class="sn-contas" id="sn-contas">${state.accounts.map((a) => `<button class="tab${a.id === snConta ? ' on' : ''}" data-conta="${esc(a.id)}"><i class="dot sn-dot"></i>${esc(a.name)}</button>`).join('')}
+      <span class="tabs-fill"></span><button class="btn perigo sm" id="sn-todos" hidden>⏹ Desligar todos</button></div>
+    <div class="card sn-topo">
+      <div class="grow"><b id="sn-status"></b><small id="sn-gasto"></small></div>
+      <button class="btn" id="sn-ligar"></button>
+    </div>
+    <div class="card">
+      <div class="item"><div class="grow"><b>Modo simular</b><small>Acha o anúncio e anota "compraria", sem comprar. Use primeiro pra ver se os alvos estão certos.</small></div><label class="switch"><input type="checkbox" id="sn-simular"${c.simular ? ' checked' : ''}><span></span></label></div>
+    </div>
+    <div class="card">
+      <h2 class="sec">Alvos desta conta</h2>
+      <table class="sn-alvos"><thead><tr><th></th><th>Pokémon</th><th>Tier</th><th>Shiny</th><th>Preço máximo</th><th>Máx. por dia</th><th></th></tr></thead>
+        <tbody>${c.alvos.map((x) => linhaAlvo(x, sn.tiers)).join('') || '<tr class="vazio"><td colspan="7">Nenhum alvo ainda.</td></tr>'}</tbody></table>
+      <button class="btn ghost sm" id="sn-novo">+ Alvo</button> <button class="btn sm" id="sn-salvar">Salvar alvos</button>
+    </div>
+    <div class="card sn-cfg">
+      <h2 class="sec">Travas desta conta</h2>
+      <label>Gasto máximo por dia <input id="sn-limite" type="number" min="0" step="10000" value="${c.limiteDia}"> PokeGold</label>
+      <label>Nunca deixar o saldo abaixo de <input id="sn-reserva" type="number" min="0" step="10000" value="${c.reserva}"> PokeGold</label>
+      <label>Olhar o Mercado a cada <input id="sn-int" type="number" min="30" step="10" value="${c.intervaloS}"> segundos <small>(mínimo 30, com variação)</small></label>
+    </div>
+    <div class="card">
+      <h2 class="sec">Histórico (todas as contas) <button class="btn ghost sm" id="sn-limpar">Limpar</button></h2>
+      <table class="sn-hist"><tbody>${sn.hist.map((h) => `<tr class="${h.tipo}"><td>${quando(h.em)}</td><td>${esc(h.nome || '')}</td><td>${nomeTipo[h.tipo] || h.tipo}</td><td>${esc(h.desc || '')}</td><td class="dim">${esc(h.motivo || '')}</td></tr>`).join('') || '<tr class="vazio"><td>Nada ainda.</td></tr>'}</tbody></table>
+    </div>`;
+  renderSniperVivo();
+  const salvarC = (m) => act('deck:sniper:salvar', snConta, m);
+  el.querySelectorAll('#sn-contas [data-conta]').forEach((b) => b.addEventListener('click', () => { snConta = b.dataset.conta; renderSniper(); }));
+  $('#sn-todos').onclick = () => act('deck:sniper:desligarTodos');
+  $('#sn-ligar').onclick = () => act('deck:sniper:ligar', snConta, !snDe(snConta).ligado);
+  $('#sn-simular').onchange = (e) => salvarC({ simular: e.target.checked });
+  $('#sn-limite').onchange = (e) => salvarC({ limiteDia: Number(e.target.value) });
+  $('#sn-reserva').onchange = (e) => salvarC({ reserva: Number(e.target.value) });
+  $('#sn-int').onchange = (e) => salvarC({ intervaloS: Number(e.target.value) });
+  $('#sn-novo').onclick = () => { const tb = el.querySelector('.sn-alvos tbody'); tb.querySelector('.vazio')?.remove(); tb.insertAdjacentHTML('beforeend', linhaAlvo({ id: 't' + Date.now(), on: true, sp: '', tierMin: '', shiny: 'tanto', precoMax: 150000, maxDia: 3 }, sn.tiers)); tb.lastElementChild.querySelector('[data-f=sp]').focus(); };
+  el.querySelector('.sn-alvos').addEventListener('click', (e) => { if (e.target.closest('[data-tirar]')) e.target.closest('tr').remove(); });
+  $('#sn-salvar').onclick = async () => { await salvarC({ alvos: lerAlvos() }); toast('Alvos salvos.'); renderSniper(); };
+  $('#sn-limpar').onclick = () => act('deck:sniper:limpar');
+}
+
 // ---------- Desenho ----------
 function render() {
   if (!state) return;
@@ -548,6 +627,7 @@ function render() {
   if (page === 'recordes') renderRecordes();
   if (page === 'diario') { renderDiario(); carregarDiario(); }
   if (page === 'wrapped') { renderWrapped(); carregarDiario(); }
+  if (page === 'sniper' && !document.activeElement?.closest('#sniper')) renderSniper();
   if (page === 'home') renderBomDia();
   if (page === 'ajustes' && !document.activeElement?.matches('#ajustes select')) renderAjustes();
 }
@@ -556,6 +636,7 @@ function renderVivo() {
   if (!state) return;
   if (page === 'home') renderHome();
   if (page === 'jogo') { renderTabs(); if (!$('#tb-nome')) renderToolbar(); if (emGrade()) renderGrade(); }
+  if (page === 'sniper') renderSniperVivo();
   { const b = $('#tb-reload'), a = state.accounts.find((x) => x.id === state.selected); if (b && a) b.textContent = a.carregando ? '⟳ Recarregando...' : '⟳ Recarregar'; const c = $('#tb-limpar'); if (c && a) c.textContent = a.limpando === 'agora' ? '🧹 Limpando...' : a.limpando === 'fila' ? '🧹 Na fila' : '🧹 Limpar memória' + (a.memMb ? ` (${fmtMem(a.memMb)})` : ''); if (c && a) c.classList.toggle('alta', !!(a.memMb && memAlta(a.memMb))); }
 }
 setInterval(renderVivo, 15000);

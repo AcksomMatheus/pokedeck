@@ -15,6 +15,7 @@
     <button class="nav" data-page="diario" title="Diário: horas logadas, XP, níveis e locais de cada dia"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4m6-4v4M8 14h3m-3 3h6"/></svg><span>Diário</span></button>
     <button class="nav" data-page="wrapped" title="Wrapped: o resumo da sua semana ou do seu mês"><svg viewBox="0 0 24 24"><rect x="4" y="9" width="16" height="11" rx="1.5"/><path d="M3 9h18M12 9v11M12 9c-1.5-3-5-4-5-1.5S10 9 12 9zm0 0c1.5-3 5-4 5-1.5S14 9 12 9z"/></svg><span>Wrapped</span></button>
     <div class="rail-fill"></div>
+    <button class="nav" data-page="sniper" title="🎯 Sniper: compra no Mercado o pokémon que você quer, até o preço que você escolher"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/></svg><span>Sniper</span></button>
     <button class="nav" data-page="ajuda" title="Ajuda"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.6v.6M12 17h.01"/></svg><span>Ajuda</span></button>
     <button class="nav" data-page="ajustes" title="Ajustes"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M4.9 4.9l2.1 2.1m10 10l2.1 2.1M4.9 19.1l2.1-2.1m10-10l2.1-2.1"/></svg><span>Ajustes</span></button>
   </nav>
@@ -85,6 +86,12 @@
       </div>
     </section>
 
+    <section class="page" id="page-sniper">
+      <header class="page-head">
+        <div><h1>🎯 Sniper</h1><p class="sub">Cada conta tem o seu: fica de olho no Mercado e compra o pokémon que você quer, até o preço que você escolher. Comece no modo simular.</p></div>
+              </header>
+      <div id="sniper"></div>
+    </section>
     <section class="page" id="page-ajuda">
       <header class="page-head"><div><h1>Ajuda</h1></div></header>
       <div class="card prose">
@@ -104,6 +111,9 @@
         <p>O Diário conta as horas logadas, o XP, os níveis e os locais de cada conta por dia. O vigia avisa quando uma conta está caçando sem ganhar XP há alguns minutos, reabre sozinho a conta cuja página travou e, quando a conexão cai e o jogo volta para a página inicial, clica em <b>Jogar grátis</b> e <b>Continuar</b> para entrar de novo. Os dois se ajustam em Ajustes.</p>
         <h3>Bom dia e Wrapped</h3>
         <p>Quando você volta pro PC depois de pelo menos 3 h longe, o Início mostra o <b>Bom dia</b>: o que cada conta fez nesse tempo (horas caçando, XP, níveis, shinys, locais e se alguma caiu e voltou). O botão <b>☀ Bom dia</b> abre o último de novo. O <b>Wrapped</b> resume a semana ou o mês, no total ou por conta, e dá para salvar como imagem ou copiar.</p>
+        <h3>🎯 Sniper</h3>
+        <p>Na aba <b>🎯 Sniper</b> cada conta tem os seus <b>alvos</b>: pokémon, tier mínimo, shiny (tanto faz, só shiny ou sem shiny), preço máximo e quantos comprar por dia. Com o Sniper ligado, a conta abre o Mercado de tempos em tempos (60 s por padrão, com variação, mínimo 30 s), busca um alvo por vez e fecha o Mercado depois de olhar. Se achar um anúncio em PokeGold que serve, compra o mais barato pelos botões do próprio jogo (Comprar › Confirmar). Antes, confere de novo o preço, o tier e o shiny.</p>
+        <p><b>Travas:</b> gasto máximo por dia (300.000 por padrão), um saldo que nunca é usado (100.000) e o máximo por alvo. Ele compra uma por vez, mesmo com várias contas ligadas. Se não tiver certeza de que uma compra deu certo, conta o gasto e desliga o Sniper daquela conta pra você conferir no Histórico de compras do jogo. Tudo começa <b>desligado</b> toda vez que o PokeDeck abre. Use o <b>modo simular</b> primeiro: ele só anota o que compraria. O <b>⏹ Desligar todos</b> fica na aba e na bandeja.</p>
         <h3>🧹 Limpar memória</h3>
         <p>Com as horas, a página do jogo vai juntando memória. O <b>🧹</b> (no cabeçalho de cada conta, na barra de cima e em "🧹 Limpar todas", ao lado das abas) limpa o cache da conta e recarrega a página: <b>o login continua</b> e ela volta a caçar sozinha, com a 🔋 se estava ligada. O PokeDeck também faz isso sozinho quando a conta passa do limite ou de tempos em tempos (Ajustes › Economia), sempre uma conta por vez e nunca a que você está olhando. A memória de cada conta aparece no cabeçalho e fica laranja quando passa do limite.</p>
         <h3>🔋 Economia de energia</h3>

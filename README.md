@@ -21,6 +21,7 @@ Pegue o **PokeDeck-Setup.exe** na [última versão](https://github.com/AcksomMat
 - **Wrapped:** o resumo da semana ou do mês (no total ou por conta): horas, XP, níveis, shinys, local favorito, melhor recorde e o dia mais forte, num cartão que dá para salvar como PNG ou copiar e colar no Discord ou no WhatsApp.
 - **Vigia:** avisa a conta que está caçando sem ganhar XP há X min, reabre sozinho a página que travou ou fechou e volta pro jogo quando a conexão cai ("Jogar grátis" → "Continuar").
 - **🧹 Limpar memória:** limpa o cache e recarrega a conta sem perder o login (ela volta a caçar sozinha). Automático quando passa de um limite de memória ou a cada algumas horas, uma conta por vez (Ajustes › Economia).
+- **🎯 Sniper:** fica de olho no Mercado de pokémon e compra sozinho o que você configurou: pokémon, tier mínimo, shiny e preço máximo. Cada conta tem os seus alvos e as suas travas: gasto máximo por dia, saldo mínimo que nunca é usado e máximo por alvo por dia. Ele compra uma por vez, pelos botões do próprio Mercado (Comprar › Confirmar), e confere de novo o preço, o tier e o shiny antes de confirmar. Começa sempre desligado e tem um **modo simular**, que só anota o que compraria. O "⏹ Desligar todos" fica na aba e na bandeja.
 - **🔋 Economia de energia:** por conta (botão 🔋) ou sozinha nas contas que estão no fundo (Ajustes). A página do jogo mostra só a Equipe, a Esta Sessão e a caçada, centralizadas num fundo escuro, sem o mapa e com o desenho do jogo bem mais lento. A caçada continua normal; desligando, tudo volta como estava.
 - **Economia:** contas que não estão na tela ficam sem som e sem animações; dá para reabrir sozinha a conta que passar de X MB.
 - **Atualização automática:** procura versão nova ao abrir e a cada 2 h (Ajustes › Procurar atualização).
@@ -40,10 +41,11 @@ npm run dist       # instalador e versão portátil para Windows em dist/
 | Arquivo | O que faz |
 |---|---|
 | `main.js` | Janela, bandeja, contas (uma sessão por conta), avisos e onde os recordes ficam |
-| `game/game-preload.js` | Roda dentro do jogo: tempo pro próximo nível, recordes e a leitura para o Início |
+| `game/game-preload.js` | Roda dentro do jogo: tempo pro próximo nível, recordes, a leitura para o Início e o Mercado do Sniper |
+| `sniper.js` | 🎯 Sniper: alvos e travas de cada conta, rodadas e histórico |
 | `game/overlay.css` | Visual das etiquetas dentro do jogo |
 | `renderer/` | A tela do app |
 
-O app lê a tela do jogo e acrescenta etiquetas; ele não joga por você. O único clique é para voltar pro jogo quando a conexão cai ("Jogar grátis" e depois "Continuar", só no cartão do treinador daquela conta), e dá para desligar em Ajustes. Ele nunca digita senha. Se o Pokehunt mudar a tela e algo sumir, os seletores ficam em `game/game-preload.js`.
+O app lê a tela do jogo e acrescenta etiquetas; ele não caça por você. Ele só clica em dois casos. O primeiro é voltar pro jogo quando a conexão cai ("Jogar grátis" e depois "Continuar", só no cartão do treinador daquela conta); dá para desligar em Ajustes. O segundo é o 🎯 Sniper, quando você liga: ele abre o Mercado, busca o pokémon e compra dentro das travas. Ele nunca digita senha. Se o Pokehunt mudar a tela e algo sumir, os seletores ficam em `game/game-preload.js`.
 
 Projeto independente, sem ligação com o Pokehunt. Licença MIT.

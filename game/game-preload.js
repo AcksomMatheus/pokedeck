@@ -374,6 +374,114 @@ const { ipcRenderer, webFrame } = require('electron');
     for (const [k, v] of Object.entries(vars)) if (html.style.getPropertyValue(k) !== v) html.style.setProperty(k, v);
   }
 
+  // ---------- 2b'') 🎯 Sniper: leitura e compra pelo painel do Mercado do jogo ----------
+  // O PokeDeck pede (sniper:buscar / sniper:comprar) e a página responde em game:sniper:resposta.
+  // Tudo é feito pelo painel do Mercado do próprio jogo, com os mesmos passos de uma pessoa:
+  //   buscar: abre o Mercado (botão "Mercado"), escreve o pokémon na busca, clica em "Ver ofertas" (ou em
+  //           "Atualizar" se já estiver nele) e lê os anúncios na tela (.mk-offer: tier, shiny, nível, preço).
+  //   comprar: acha o anúncio pelo id, confere de novo pokémon, tier, shiny e preço, clica em "Comprar", confere
+  //           o texto da confirmação e clica em "Confirmar". Deu certo se o saldo caiu o preço do anúncio.
+  // Só anúncios em PokeGold. A página nunca compra sozinha: só quando o PokeDeck pede, depois das travas dele.
+  const sn = {
+    norm: (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, ''),
+    dorme: (ms) => new Promise((r) => setTimeout(r, ms)),
+    async ate(fn, ms, passo = 250) { const fim = Date.now() + ms; while (Date.now() < fim) { const v = fn(); if (v) return v; await sn.dorme(passo); } return fn(); },
+    saldo() {
+      const el = [...document.querySelectorAll('.mk-bal')].find((e) => /ui-moeda/.test((e.querySelector('img') || {}).src || '')) || document.querySelector('.header-gold-count.pm-gold-count');
+      const n = el ? Number(String(el.textContent).replace(/\D/g, '')) : NaN;
+      return Number.isFinite(n) && el && /\d/.test(el.textContent) ? n : NaN;
+    },
+    // A janela do Mercado fica no DOM mesmo fechada: só conta se estiver na tela.
+    painel: () => [...document.querySelectorAll('.mk-top')].find((e) => e.offsetParent),
+    janela: () => { const p = sn.painel(); return p && p.closest('.poke-window'); },
+    fecharTimer: null,
+    // Fecha o Mercado depois de olhar, pra não ficar cobrindo a caçada (só se fui eu que abri).
+    fecharDepois(ms) {
+      clearTimeout(sn.fecharTimer);
+      sn.fecharTimer = setTimeout(() => {
+        if (snOcupado || !sn.abriEu) return;
+        const x = sn.janela() && sn.janela().querySelector('.poke-close'); if (x) x.click();
+        sn.abriEu = false;
+      }, ms);
+    },
+    abriEu: false,
+    async abrirMercado() {
+      if (sn.painel()) return true;
+      const b = [...document.querySelectorAll('button, a')].find((x) => /^mercado$/i.test((x.innerText || '').trim()));
+      if (!b) return false;
+      b.click();
+      sn.abriEu = true;
+      return !!(await sn.ate(() => sn.painel() && document.querySelector('[data-op="mk-search"]'), 8000));
+    },
+    linhas(sp) {
+      return [...document.querySelectorAll('.mk-offer')].map((row) => {
+        const b = row.querySelector('[data-op="mk-buy"]');
+        const d = b ? b.dataset : {};
+        const t = row.querySelector('.poke-tier');
+        return { row, b, id: d.id ? Number(d.id) : null, sp: d.sp || '', price: Number(d.price), cur: d.cur || '', lv: d.lv ? Number(d.lv) : null,
+          tier: t ? t.textContent.trim().toUpperCase() : '', shiny: row.classList.contains('shiny'), mine: !b };
+      }).filter((x) => !sp || sn.norm(x.sp) === sn.norm(sp) || x.mine);
+    },
+    async verOfertas(sp) {
+      const alvo = sn.norm(sp);
+      const jaNele = sn.linhas(sp).some((x) => x.b);
+      if (jaNele) { // já está nas ofertas deste pokémon: só atualiza
+        const r = document.querySelector('[data-op="mk-refresh"]'); if (r && !r.disabled) r.click();
+        await sn.dorme(2500);
+        return true;
+      }
+      const busca = document.querySelector('[data-op="mk-search"]');
+      if (busca) { busca.focus(); busca.value = sp; busca.dispatchEvent(new Event('input', { bubbles: true })); }
+      const card = await sn.ate(() => [...document.querySelectorAll('[data-op="mk-offers"]')].find((x) => sn.norm(x.dataset.sp) === alvo), 8000);
+      if (!card) return false; // ninguém anunciando esse pokémon agora
+      card.click();
+      await sn.ate(() => sn.linhas(sp).some((x) => x.b), 8000);
+      await sn.dorme(800); // o jogo pede as duas moedas: espera chegar tudo
+      return true;
+    },
+  };
+  var snOcupado = false;
+  const snResponder = (n, r) => ipcRenderer.send('game:sniper:resposta', { n, ...r });
+  ipcRenderer.on('sniper:buscar', async (_e, q) => {
+    if (snOcupado) return snResponder(q.n, { erro: 'ocupado' });
+    snOcupado = true;
+    try {
+      if (!(await sn.abrirMercado())) return snResponder(q.n, { erro: 'não achei o botão do Mercado' });
+      const tem = await sn.verOfertas(q.sp);
+      const rows = tem ? sn.linhas(q.sp).filter((x) => x.cur === '').map(({ row, b, ...x }) => x) : [];
+      snResponder(q.n, { rows, saldo: sn.saldo() });
+    } catch (e) { snResponder(q.n, { erro: String((e && e.message) || e).slice(0, 120) }); }
+    finally { snOcupado = false; sn.fecharDepois(8000); }
+  });
+  ipcRenderer.on('sniper:comprar', async (_e, q) => {
+    if (snOcupado) return snResponder(q.n, { ok: false, motivo: 'ocupado' });
+    snOcupado = true;
+    try {
+      const x = sn.linhas(q.sp).find((l) => l.id === Number(q.id));
+      if (!x || !x.b) return snResponder(q.n, { ok: false, motivo: 'o anúncio sumiu' });
+      if (x.price !== Number(q.price) || x.cur !== '' || x.tier !== String(q.tier || '').toUpperCase() || x.shiny !== !!q.shiny || sn.norm(x.sp) !== sn.norm(q.sp)) {
+        return snResponder(q.n, { ok: false, motivo: 'o anúncio mudou (preço, tier ou shiny)' });
+      }
+      const antes = sn.saldo();
+      if (!Number.isFinite(antes)) return snResponder(q.n, { ok: false, motivo: 'não consegui ler o saldo' });
+      x.b.click();
+      const ask = await sn.ate(() => document.querySelector('.pm-ask'), 4000);
+      const texto = ask ? (ask.querySelector('.pm-ask-text') || ask).textContent : '';
+      const precoTxt = Number(String(texto).replace(/\D/g, '').slice(-String(q.price).length));
+      const sim = ask && ask.querySelector('[data-ask="yes"]');
+      if (!sim || precoTxt !== Number(q.price)) { // a confirmação não bate: cancela e não compra
+        const nao = ask && ask.querySelector('[data-ask="no"], .poke-close'); if (nao) nao.click();
+        return snResponder(q.n, { ok: false, motivo: 'a confirmação do jogo não bateu com o anúncio' });
+      }
+      sim.click();
+      const depois = await sn.ate(() => { const v = sn.saldo(); return Number.isFinite(v) && antes - v >= Number(q.price) * 0.99 ? v : 0; }, 10000, 400);
+      if (depois) return snResponder(q.n, { ok: true, saldo: depois });
+      const aindaLa = sn.linhas(q.sp).some((l) => l.id === Number(q.id) && l.b);
+      snResponder(q.n, { ok: false, motivo: aindaLa ? 'o jogo não confirmou a compra' : 'alguém comprou antes' });
+    } catch (e) { snResponder(q.n, { ok: false, motivo: String((e && e.message) || e).slice(0, 120) }); }
+    finally { snOcupado = false; sn.fecharDepois(3000); }
+  });
+
   // ---------- 2c) Voltar pro jogo sozinho ----------
   // Quando a conexão cai, o Pokehunt volta para a página inicial; para entrar de novo basta clicar em
   // "Jogar grátis" (lá em cima) e depois em "Continuar". O PokeDeck faz esses dois cliques, e só eles:

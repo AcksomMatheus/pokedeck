@@ -198,3 +198,28 @@ body.com-upd #pages { top: 44px; }
 .mem { font-size: 11px; color: var(--dim, #8a93a6); margin-left: 6px; white-space: nowrap; }
 .mem.alta { color: #ffa04a; font-weight: 600; }
 #tb-limpar.alta { color: #ffa04a; border-color: rgba(255, 160, 74, .5); }
+
+/* 🎯 Sniper */
+#sniper .card { margin-bottom: 12px; }
+.sn-topo { display: flex; align-items: center; gap: 16px; }
+.sn-topo small { display: block; color: var(--dim, #8a93a6); margin-top: 2px; }
+.sn-alvos { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
+.sn-alvos th { text-align: left; font-size: 12px; color: var(--dim, #8a93a6); font-weight: 500; padding: 4px; }
+.sn-alvos td { padding: 3px 4px; }
+.sn-alvos input:not([type=checkbox]), .sn-alvos select { width: 100%; }
+.sn-cfg { display: grid; gap: 8px; }
+.sn-cfg input[type=number] { width: 120px; }
+.sn-hist { width: 100%; border-collapse: collapse; font-size: 13px; }
+.sn-hist td { padding: 3px 6px; border-bottom: 1px solid rgba(255, 255, 255, .05); }
+.sn-hist tr.comprou td { color: #7be38f; }
+.sn-hist tr.falhou td { color: #ffa04a; }
+.btn.perigo { background: #c0392b; border-color: #c0392b; color: #fff; }
+.sn-contas { display: flex; gap: 6px; align-items: center; margin-bottom: 12px; }
+.sn-contas .sn-dot { background: #555; }
+.sn-contas .ligado .sn-dot { background: #ff5d5d; box-shadow: 0 0 6px #ff5d5d; }
+#sniper input:not([type=checkbox]) { background: var(--s3); border: 1px solid var(--line-2); border-radius: var(--r-s); padding: 6px 10px; outline: none; color: inherit; }
+#sniper .switch { display: inline-block; vertical-align: middle; }
+#sniper .item { display: flex; align-items: center; gap: 12px; }
+#sniper h2.sec { margin: 0 0 10px; display: flex; align-items: center; gap: 10px; }
+.sn-cfg label { display: flex; align-items: center; gap: 8px; }
+.sn-cfg small, .sn-hist .dim { color: var(--muted); }
