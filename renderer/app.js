@@ -547,10 +547,46 @@ let snConta = null;
 const fmtGold = (n) => (Number(n) || 0).toLocaleString('pt-BR');
 const quando = (t) => new Date(t).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 const snDe = (id) => (state.sniper && state.sniper.contas[id]) || (state.sniper && state.sniper.padrao) || null;
+// Seletor de pokémon: lista do jogo (com a imagem), os que estão no Mercado primeiro; digitar filtra sem ligar pra acento ou maiúscula.
+let snEsp = { lista: [], noMercado: [] }, snEspEm = 0;
+const snNorm = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const snImg = (sp) => `https://pokehunt.com.br/assets/pokemon/gba/front/${encodeURIComponent(sp)}.png`;
+async function carregarEspecies() { try { snEsp = await window.deck.invoke('deck:sniper:especies'); } catch {} }
+function snAchar(texto) { const n = snNorm(texto); return n ? snEsp.lista.find(([id, , nome]) => snNorm(nome) === n || snNorm(id) === n) : null; }
+function snFiltrar(q) {
+  const n = snNorm(q), noM = new Set(snEsp.noMercado);
+  const r = snEsp.lista.filter(([id, dex, nome]) => !n || snNorm(nome).includes(n) || snNorm(id).includes(n) || String(dex) === n);
+  const peso = ([id, dex, nome]) => (noM.has(id) ? 0 : 2) + (n && snNorm(nome).startsWith(n) ? 0 : 1);
+  return r.sort((a, b) => peso(a) - peso(b) || a[1] - b[1]).slice(0, 40);
+}
+function snMontarSeletor(box) {
+  const inp = box.querySelector('[data-f="nome"]'), sp = box.querySelector('[data-f="sp"]'), img = box.querySelector('img'), lst = box.querySelector('.sn-pick-lista');
+  let marcado = 0;
+  const escolher = ([id, , nome]) => { sp.value = id; inp.value = nome; img.src = snImg(id); img.hidden = false; lst.hidden = true; };
+  const desenhar = () => {
+    const noM = new Set(snEsp.noMercado), r = snFiltrar(sp.value && snAchar(inp.value) ? '' : inp.value);
+    marcado = Math.min(marcado, Math.max(0, r.length - 1));
+    lst.innerHTML = r.map(([id, dex, nome], i) => `<div class="sn-op${i === marcado ? ' on' : ''}" data-i="${i}"><img src="${snImg(id)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'"><b>${esc(nome)}</b><small>#${dex}</small>${noM.has(id) ? '<span class="sn-chip">no Mercado</span>' : ''}</div>`).join('') || '<div class="sn-op vazio">Nenhum pokémon com esse nome.</div>';
+    lst.hidden = false; lst._r = r;
+    const on = lst.querySelector('.sn-op.on'); if (on) on.scrollIntoView({ block: 'nearest' });
+  };
+  inp.addEventListener('focus', () => { inp.select(); desenhar(); });
+  inp.addEventListener('input', () => { sp.value = ''; img.hidden = true; marcado = 0; desenhar(); });
+  inp.addEventListener('keydown', (e) => {
+    const r = lst._r || [];
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); marcado = (marcado + (e.key === 'ArrowDown' ? 1 : -1) + r.length) % Math.max(1, r.length); desenhar(); }
+    else if (e.key === 'Enter' && r[marcado]) { e.preventDefault(); escolher(r[marcado]); inp.blur(); }
+    else if (e.key === 'Escape') { lst.hidden = true; }
+  });
+  lst.addEventListener('mousedown', (e) => { const o = e.target.closest('.sn-op[data-i]'); if (o) { e.preventDefault(); escolher(lst._r[Number(o.dataset.i)]); inp.blur(); } });
+  inp.addEventListener('blur', () => { lst.hidden = true; if (!sp.value) { const a = snAchar(inp.value); if (a) escolher(a); } });
+}
 function linhaAlvo(x, tiers) {
+  const a = snAchar(x.sp) || snAchar(x.nome);
+  const sp = a ? a[0] : (x.sp || ''), nome = a ? a[2] : (x.nome || x.sp || '');
   return `<tr data-alvo="${esc(x.id)}">
     <td><label class="switch"><input type="checkbox" data-f="on"${x.on ? ' checked' : ''}><span></span></label></td>
-    <td><input data-f="sp" value="${esc(x.sp)}" placeholder="ex.: Dratini" maxlength="40"></td>
+    <td><div class="sn-pick"><img alt=""${sp ? ` src="${snImg(sp)}"` : ' hidden'} onerror="this.hidden=true"><input data-f="nome" value="${esc(nome)}" placeholder="procure o pokémon" maxlength="40" autocomplete="off" spellcheck="false"><input type="hidden" data-f="sp" value="${esc(sp)}"><div class="sn-pick-lista" hidden></div></div></td>
     <td><select data-f="tierMin"><option value="">qualquer</option>${[...tiers].reverse().map((t) => `<option value="${t}"${x.tierMin === t ? ' selected' : ''}>${t} ou melhor</option>`).join('')}</select></td>
     <td><select data-f="shiny">${[['tanto', 'tanto faz'], ['sim', 'só shiny'], ['nao', 'sem shiny']].map(([v, t]) => `<option value="${v}"${x.shiny === v ? ' selected' : ''}>${t}</option>`).join('')}</select></td>
     <td><input data-f="precoMax" type="number" min="1" step="1000" value="${x.precoMax}"></td>
@@ -560,7 +596,8 @@ function linhaAlvo(x, tiers) {
 function lerAlvos() {
   return [...document.querySelectorAll('#sniper tr[data-alvo]')].map((tr) => {
     const v = (f) => tr.querySelector(`[data-f="${f}"]`);
-    return { id: tr.dataset.alvo, on: v('on').checked, sp: v('sp').value, tierMin: v('tierMin').value, shiny: v('shiny').value, precoMax: Number(v('precoMax').value), maxDia: Number(v('maxDia').value) };
+    const a = v('sp').value ? null : snAchar(v('nome').value);
+    return { id: tr.dataset.alvo, on: v('on').checked, sp: v('sp').value || (a ? a[0] : v('nome').value.trim()), nome: a ? a[2] : v('nome').value.trim(), tierMin: v('tierMin').value, shiny: v('shiny').value, precoMax: Number(v('precoMax').value), maxDia: Number(v('maxDia').value) };
   });
 }
 function renderSniperVivo() {
@@ -605,6 +642,8 @@ function renderSniper() {
       <table class="sn-hist"><tbody>${sn.hist.map((h) => `<tr class="${h.tipo}"><td>${quando(h.em)}</td><td>${esc(h.nome || '')}</td><td>${nomeTipo[h.tipo] || h.tipo}</td><td>${esc(h.desc || '')}</td><td class="dim">${esc(h.motivo || '')}</td></tr>`).join('') || '<tr class="vazio"><td>Nada ainda.</td></tr>'}</tbody></table>
     </div>`;
   renderSniperVivo();
+  el.querySelectorAll('.sn-pick').forEach(snMontarSeletor);
+  if (Date.now() - snEspEm > 60000) { const primeira = !snEsp.lista.length; snEspEm = Date.now(); carregarEspecies().then(() => { if (primeira && !el.contains(document.activeElement)) renderSniper(); }); }
   const salvarC = (m) => act('deck:sniper:salvar', snConta, m);
   el.querySelectorAll('#sn-contas [data-conta]').forEach((b) => b.addEventListener('click', () => { snConta = b.dataset.conta; renderSniper(); }));
   $('#sn-todos').onclick = () => act('deck:sniper:desligarTodos');
@@ -613,7 +652,7 @@ function renderSniper() {
   $('#sn-limite').onchange = (e) => salvarC({ limiteDia: Number(e.target.value) });
   $('#sn-reserva').onchange = (e) => salvarC({ reserva: Number(e.target.value) });
   $('#sn-int').onchange = (e) => salvarC({ intervaloS: Number(e.target.value) });
-  $('#sn-novo').onclick = () => { const tb = el.querySelector('.sn-alvos tbody'); tb.querySelector('.vazio')?.remove(); tb.insertAdjacentHTML('beforeend', linhaAlvo({ id: 't' + Date.now(), on: true, sp: '', tierMin: '', shiny: 'tanto', precoMax: 150000, maxDia: 3 }, sn.tiers)); tb.lastElementChild.querySelector('[data-f=sp]').focus(); };
+  $('#sn-novo').onclick = () => { const tb = el.querySelector('.sn-alvos tbody'); tb.querySelector('.vazio')?.remove(); tb.insertAdjacentHTML('beforeend', linhaAlvo({ id: 't' + Date.now(), on: true, sp: '', tierMin: '', shiny: 'tanto', precoMax: 150000, maxDia: 3 }, sn.tiers)); snMontarSeletor(tb.lastElementChild.querySelector('.sn-pick')); tb.lastElementChild.querySelector('[data-f=nome]').focus(); };
   el.querySelector('.sn-alvos').addEventListener('click', (e) => { if (e.target.closest('[data-tirar]')) e.target.closest('tr').remove(); });
   $('#sn-salvar').onclick = async () => { await salvarC({ alvos: lerAlvos() }); toast('Alvos salvos.'); renderSniper(); };
   $('#sn-limpar').onclick = () => act('deck:sniper:limpar');

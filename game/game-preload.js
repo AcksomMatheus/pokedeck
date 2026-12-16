@@ -422,7 +422,9 @@ const { ipcRenderer, webFrame } = require('electron');
           tier: t ? t.textContent.trim().toUpperCase() : '', shiny: row.classList.contains('shiny'), mine: !b };
       }).filter((x) => !sp || sn.norm(x.sp) === sn.norm(sp) || x.mine);
     },
-    async verOfertas(sp) {
+    // Espécies que aparecem na vitrine do Mercado agora (o seletor do PokeDeck mostra primeiro).
+    vitrine: () => [...new Set([...document.querySelectorAll('[data-op="mk-offers"]')].map((x) => x.dataset.sp).filter(Boolean))],
+    async verOfertas(sp, nome) {
       const alvo = sn.norm(sp);
       const jaNele = sn.linhas(sp).some((x) => x.b);
       if (jaNele) { // já está nas ofertas deste pokémon: só atualiza
@@ -431,7 +433,7 @@ const { ipcRenderer, webFrame } = require('electron');
         return true;
       }
       const busca = document.querySelector('[data-op="mk-search"]');
-      if (busca) { busca.focus(); busca.value = sp; busca.dispatchEvent(new Event('input', { bubbles: true })); }
+      if (busca) { busca.focus(); busca.value = nome || sp; busca.dispatchEvent(new Event('input', { bubbles: true })); }
       const card = await sn.ate(() => [...document.querySelectorAll('[data-op="mk-offers"]')].find((x) => sn.norm(x.dataset.sp) === alvo), 8000);
       if (!card) return false; // ninguém anunciando esse pokémon agora
       card.click();
@@ -447,11 +449,28 @@ const { ipcRenderer, webFrame } = require('electron');
     snOcupado = true;
     try {
       if (!(await sn.abrirMercado())) return snResponder(q.n, { erro: 'não achei o botão do Mercado' });
-      const tem = await sn.verOfertas(q.sp);
+      await sn.ate(() => sn.vitrine().length, 3000);
+      const vistos = sn.vitrine();
+      const tem = await sn.verOfertas(q.sp, q.nome);
       const rows = tem ? sn.linhas(q.sp).filter((x) => x.cur === '').map(({ row, b, ...x }) => x) : [];
-      snResponder(q.n, { rows, saldo: sn.saldo() });
+      snResponder(q.n, { rows, vistos, saldo: sn.saldo() });
     } catch (e) { snResponder(q.n, { erro: String((e && e.message) || e).slice(0, 120) }); }
     finally { snOcupado = false; sn.fecharDepois(8000); }
+  });
+  // Lista de pokémon do jogo, lida dos arquivos que esta página já carregou (vêm do cache, sem falar com o Mercado).
+  ipcRenderer.on('sniper:especies', async (_e, q) => {
+    try {
+      const urls = [...new Set(performance.getEntriesByType('resource').map((r) => r.name).filter((u) => u.startsWith(location.origin) && /\.js(\?|$)/.test(u)))];
+      const re = /\{id:"([a-z0-9_]+)",dex:(\d+),name:"((?:[^"\\]|\\.)+)"/g;
+      for (const u of urls) {
+        const txt = await (await fetch(u, { cache: 'force-cache' })).text();
+        if (!txt.includes('dex:1,name:"Bulbasaur"')) continue;
+        const lista = []; let m;
+        while ((m = re.exec(txt))) { try { lista.push([m[1], Number(m[2]), JSON.parse('"' + m[3] + '"')]); } catch {} }
+        return snResponder(q.n, { lista });
+      }
+      snResponder(q.n, { lista: null });
+    } catch (e) { snResponder(q.n, { lista: null, erro: String((e && e.message) || e).slice(0, 120) }); }
   });
   ipcRenderer.on('sniper:comprar', async (_e, q) => {
     if (snOcupado) return snResponder(q.n, { ok: false, motivo: 'ocupado' });

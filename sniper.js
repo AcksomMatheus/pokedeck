@@ -36,6 +36,33 @@ function criarSniper(ctx) {
   const virarDia = (c) => { if (c.dia.data !== hoje()) c.dia = { data: hoje(), gasto: 0, porAlvo: {} }; };
   const anotar = (id, h) => { const a = account(id); dados.hist.unshift({ em: Date.now(), conta: id, nome: a ? a.name : '', ...h }); dados.hist = dados.hist.slice(0, 300); salvar(); };
   const jaVisto = (anuncio) => dados.hist.some((h) => h.anuncio === anuncio && ['comprou', 'simulou', 'falhou'].includes(h.tipo));
+  // ---- Lista de pokémon pro seletor do alvo ----
+  // Vem com o app (especies.json, tirada dos dados do jogo) e é atualizada uma vez por dia lendo os arquivos
+  // que a página do jogo já carregou (do cache dela, sem consultar o Mercado). "No Mercado" = espécies que
+  // apareceram na vitrine do Mercado quando o Sniper olhou, nos últimos 3 dias.
+  let especies = readJson('especies.json', null);
+  if (!especies || !Array.isArray(especies.lista) || especies.lista.length < 100) especies = { em: 0, lista: require('./especies.json') };
+  if (!dados.noMercado || typeof dados.noMercado !== 'object') dados.noMercado = {};
+  function verNoMercado(res) {
+    const t = Date.now();
+    for (const sp of [...(res.vistos || []), ...(res.rows || []).map((x) => x.sp)]) if (sp) dados.noMercado[String(sp).slice(0, 40)] = t;
+    for (const [sp, em] of Object.entries(dados.noMercado)) if (t - em > 3 * 86400000) delete dados.noMercado[sp];
+  }
+  let pedindoLista = false;
+  async function atualizarLista() {
+    if (pedindoLista || Date.now() - especies.em < 86400000) return;
+    const id = [...leituras.keys()].find((k) => (leituras.get(k) || {}).logado && wcDe(k));
+    if (!id) return;
+    pedindoLista = true;
+    try {
+      const r = await pedir(wcDe(id), 'sniper:especies', {}, 60000);
+      if (r && Array.isArray(r.lista) && r.lista.length >= 100) { especies = { em: Date.now(), lista: r.lista }; writeJson('especies.json', especies); }
+      else especies.em = Date.now() - 86400000 + 3600000; // não deu: tenta de novo daqui 1 h
+    } finally { pedindoLista = false; }
+  }
+  setTimeout(atualizarLista, 5 * 60000);
+  setInterval(atualizarLista, 60 * 60000);
+  ipcMain.handle('deck:sniper:especies', () => ({ lista: especies.lista, noMercado: Object.keys(dados.noMercado) }));
   const wcDe = (id) => { const v = views.get(id); return v && !v.webContents.isDestroyed() ? v.webContents : null; };
 
   function snapshot() {
@@ -67,19 +94,20 @@ function criarSniper(ctx) {
     virarDia(c);
     if (c.dia.gasto >= c.limiteDia) { mudar(id, 'parado: chegou no limite do dia'); return agendar(id); }
     const alvo = alvos[r.vez++ % alvos.length];
-    r.ocupado = true; mudar(id, `olhando ${alvo.sp}...`);
+    r.ocupado = true; mudar(id, `olhando ${alvo.nome || alvo.sp}...`);
     try {
-      const res = await pedir(wc, 'sniper:buscar', { sp: alvo.sp, shiny: alvo.shiny, tierMin: alvo.tierMin }, 30000);
+      const res = await pedir(wc, 'sniper:buscar', { sp: alvo.sp, nome: alvo.nome || alvo.sp, shiny: alvo.shiny, tierMin: alvo.tierMin }, 30000);
+      if (res) verNoMercado(res);
       if (!res || res.erro) { mudar(id, `não deu pra ler o Mercado: ${(res && res.erro) || 'sem resposta'}`); return; }
       const saldo = Number(res.saldo);
       const bons = (res.rows || []).filter((x) => !x.mine && normSp(x.sp) === normSp(alvo.sp)
         && (alvo.shiny === 'tanto' || (alvo.shiny === 'sim') === !!x.shiny)
         && tierOk(x.tier, alvo.tierMin) && Number(x.price) > 0 && Number(x.price) <= alvo.precoMax && !jaVisto(x.id))
         .sort((p, q) => p.price - q.price);
-      if (!bons.length) { mudar(id, `nada de ${alvo.sp} até ${nf(alvo.precoMax)}`); return; }
+      if (!bons.length) { mudar(id, `nada de ${alvo.nome || alvo.sp} até ${nf(alvo.precoMax)}`); return; }
       const x = bons[0];
       const feitas = c.dia.porAlvo[alvo.id] || 0;
-      const desc = `${x.sp}${x.shiny ? ' ✦' : ''} tier ${x.tier || '?'}${x.lv ? ` Nv ${x.lv}` : ''} por ${nf(x.price)}`;
+      const desc = `${alvo.nome || x.sp}${x.shiny ? ' ✦' : ''} tier ${x.tier || '?'}${x.lv ? ` Nv ${x.lv}` : ''} por ${nf(x.price)}`;
       const motivoNao = feitas >= alvo.maxDia ? `já comprou ${feitas} hoje (limite do alvo)`
         : c.dia.gasto + x.price > c.limiteDia ? `passaria do limite do dia (${nf(c.limiteDia)})`
         : !Number.isFinite(saldo) ? 'não consegui ler o saldo'
@@ -155,6 +183,7 @@ function criarSniper(ctx) {
         id: String(x.id || `t${Date.now()}${i}`).slice(0, 40),
         on: !!x.on,
         sp: String(x.sp || '').trim().slice(0, 40),
+        nome: String(x.nome || x.sp || '').trim().slice(0, 40),
         tierMin: TIERS.includes(x.tierMin) ? x.tierMin : '',
         shiny: ['sim', 'nao', 'tanto'].includes(x.shiny) ? x.shiny : 'tanto',
         precoMax: num(x.precoMax, 1, 1e9, 150000),
