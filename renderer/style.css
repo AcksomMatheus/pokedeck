@@ -193,3 +193,8 @@ body.com-upd #pages { top: 44px; }
 .recarregando { color: #7cc4ff; animation: piscar 1s ease-in-out infinite; }
 @keyframes piscar { 50% { opacity: .45; } }
 #tab-reload { margin-right: 6px; }
+
+/* 🧹 Memória de cada conta: laranja quando passa do limite */
+.mem { font-size: 11px; color: var(--dim, #8a93a6); margin-left: 6px; white-space: nowrap; }
+.mem.alta { color: #ffa04a; font-weight: 600; }
+#tb-limpar.alta { color: #ffa04a; border-color: rgba(255, 160, 74, .5); }

@@ -77,7 +77,8 @@ function renderGrade() {
     return `<div class="cel${emDestaque() && !grande ? ' pequena' : ''}" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px">
       <div class="cel-cab"><i class="dot ${cls === 'ok' ? 'ok' : cls === 'bad' ? 'bad' : ''}"></i>${state.principal === a.id ? '<span class="estrela on">★</span>' : ''}
         <b>${esc(a.name)}</b><span class="dim">${l.nivel ? `Nv ${esc(l.nivel)}` : ''}${l.local ? ` · ${esc(l.local)}` : ''}</span>
-        <span class="t-eta">${a.carregando ? '<span class="recarregando">⟳ Recarregando...</span>' : l.eta ? `⏱${l.etaAprox ? '~' : ''}${esc(l.eta)}` : ''}</span>
+        ${memTag(a)}<span class="t-eta">${avisoCarga(a) ? avisoCarga(a) : l.eta ? `⏱${l.etaAprox ? '~' : ''}${esc(l.eta)}` : ''}</span>
+        <button class="icon-btn mini" data-limpar="${esc(a.id)}" title="🧹 Limpar memória: limpa o cache e recarrega esta conta. O login continua e ela volta a caçar sozinha.">🧹</button>
         <button class="icon-btn mini" data-reload="${esc(a.id)}" title="Recarregar a página desta conta (o login continua salvo). F5 ou Ctrl+R também recarregam a conta clicada.">⟳</button>
         <button class="icon-btn mini${a.eco ? ' on' : ''}" data-eco="${esc(a.id)}" title="${a.eco ? 'Desligar a Economia de energia' : 'Economia de energia: só Equipe, Esta Sessão e a caçada'}">🔋</button>
         <button class="icon-btn mini" data-mute="${esc(a.id)}" title="${a.muted ? 'Ligar o som' : 'Tirar o som'}">${a.muted ? '🔇' : '🔊'}</button>
@@ -86,6 +87,7 @@ function renderGrade() {
   }).join('');
   area.querySelectorAll('[data-so]').forEach((b) => b.addEventListener('click', async () => { await window.deck.invoke('deck:select', b.dataset.so); act('deck:settings', { grade: false }); }));
   area.querySelectorAll('[data-grande]').forEach((b) => b.addEventListener('click', () => act('deck:destaque', b.dataset.grande)));
+  area.querySelectorAll('[data-limpar]').forEach((b) => b.addEventListener('click', () => act('deck:limpar', b.dataset.limpar)));
   area.querySelectorAll('[data-reload]').forEach((b) => b.addEventListener('click', () => act('deck:reload', b.dataset.reload)));
   area.querySelectorAll('[data-eco]').forEach((b) => b.addEventListener('click', () => { const a = state.accounts.find((x) => x.id === b.dataset.eco); if (a) act('deck:eco', a.id, !a.eco); }));
   area.querySelectorAll('[data-mute]').forEach((b) => b.addEventListener('click', () => { const a = state.accounts.find((x) => x.id === b.dataset.mute); if (a) act('deck:mute', a.id, !a.muted); }));
@@ -136,7 +138,7 @@ function cardConta(a) {
   return `<div class="card acc" data-id="${esc(a.id)}">
     <div class="acc-head">
       ${imgOk(l.retrato) ? `<img src="${esc(l.retrato)}" alt="">` : '<span class="ph"></span>'}
-      <div class="grow"><div class="acc-name">${esc(a.name)}</div><div class="acc-sub">${l.nivel ? `Nível ${esc(l.nivel)}` : 'Nível —'}${a.logadoDesde ? ` · logada há ${fmtHoras(Date.now() - a.logadoDesde)}` : ''}${a.memMb ? ` · ${nf(a.memMb)} MB` : ''}</div></div>
+      <div class="grow"><div class="acc-name">${esc(a.name)}</div><div class="acc-sub">${l.nivel ? `Nível ${esc(l.nivel)}` : 'Nível —'}${a.logadoDesde ? ` · logada há ${fmtHoras(Date.now() - a.logadoDesde)}` : ''}${a.memMb ? ` · <span class="mem${memAlta(a.memMb) ? ' alta' : ''}">${fmtMem(a.memMb)}</span>` : ''}${a.limpando ? ' · 🧹 limpando' : ''}</div></div>
       <button class="icon-btn estrela${state.principal === a.id ? ' on' : ''}" data-star="${esc(a.id)}" title="${state.principal === a.id ? 'Conta principal (clique para desmarcar)' : 'Marcar como conta principal'}">${state.principal === a.id ? '★' : '☆'}</button>
       <span class="pill ${cls}">${esc(txt)}</span>
     </div>
@@ -179,8 +181,9 @@ function renderTabs() {
   const modo = !grade ? 'uma' : emDestaque() ? 'destaque' : 'igual';
   const bm = (m, txt, dica) => `<button class="tab tab-modo${modo === m ? ' on' : ''}" data-modo="${m}" title="${dica}">${txt}</button>`;
   const div = state.accounts.length > 1 ? `<span class="tabs-fill"></span><span class="modos" id="tab-grade">${bm('uma', '▢ Uma conta', 'Uma conta por vez')}${bm('igual', '▦ Dividir tela', 'Todas as contas do mesmo tamanho')}${bm('destaque', '◧ Destaque', 'A conta principal (★) grande e as outras no canto. Clique numa conta pequena para pôr ela no lugar grande.')}</span>` : '';
-  const todas = state.accounts.length > 1 ? '<button class="tab tab-modo" id="tab-reload" title="Recarregar a página de todas as contas (os logins continuam salvos)">⟳ Recarregar todas</button>' : '';
+  const todas = state.accounts.length > 1 ? '<button class="tab tab-modo" id="tab-limpar" title="🧹 Limpar a memória de todas: uma conta por vez, sem perder o login">🧹 Limpar todas</button><button class="tab tab-modo" id="tab-reload" title="Recarregar a página de todas as contas (os logins continuam salvos)">⟳ Recarregar todas</button>' : '';
   $('#tabs').innerHTML = tabs + add + (div ? div.replace('<span class="modos"', todas + '<span class="modos"') : '');
+  const tl = $('#tab-limpar'); if (tl) tl.addEventListener('click', () => { act('deck:limpar:todas'); toast('Limpando a memória das contas, uma por vez...'); });
   const tr = $('#tab-reload'); if (tr) tr.addEventListener('click', () => { act('deck:reload:todas'); toast('Recarregando todas as contas...'); });
   $('#tabs').querySelectorAll('.tab[data-id]').forEach((b) => {
     b.addEventListener('click', async () => { if (emDestaque()) return act('deck:destaque', b.dataset.id); if (emGrade()) { await window.deck.invoke('deck:select', b.dataset.id); act('deck:settings', { grade: false }); } else act('deck:select', b.dataset.id); });
@@ -213,6 +216,11 @@ function renderTabs() {
 }
 const ZOOMS = [0.5, 0.6, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25];
 const opcoesZoom = (atual) => ZOOMS.map((z) => `<option value="${z}"${Math.abs((atual || 1) - z) < 0.01 ? ' selected' : ''}>${Math.round(z * 100)}%</option>`).join('');
+// Memória da conta: "640 MB" ou "1,1 GB"; fica laranja quando passa do limite do 🧹 (Ajustes › Economia).
+const fmtMem = (mb) => (mb >= 1000 ? (mb / 1024).toFixed(1).replace('.', ',') + ' GB' : Math.round(mb) + ' MB');
+const memAlta = (mb) => { const lim = (state.economia && state.economia.otimizarMb) || 1200; return mb > lim; };
+const memTag = (a) => (a.memMb ? `<span class="mem${memAlta(a.memMb) ? ' alta' : ''}" title="Memória que a página desta conta está usando. Acima do limite, o PokeDeck limpa sozinho (Ajustes › Economia).">${fmtMem(a.memMb)}</span>` : '');
+const avisoCarga = (a) => (a.limpando === 'agora' ? '<span class="recarregando">🧹 Limpando...</span>' : a.limpando === 'fila' ? '<span class="dim">🧹 na fila</span>' : a.carregando ? '<span class="recarregando">⟳ Recarregando...</span>' : '');
 function renderToolbar() {
   if (emGrade()) {
     const n = state.accounts.length;
@@ -232,6 +240,7 @@ function renderToolbar() {
     <select id="tb-zoom" title="Zoom da página">${opcoesZoom(a.zoom)}</select>
     <button class="icon-btn${a.eco ? ' on' : ''}" id="tb-eco" title="${a.eco ? 'Desligar a Economia de energia (volta o jogo inteiro)' : 'Economia de energia: mostra só Equipe, Esta Sessão e a caçada, sem o mapa, e gasta menos o PC'}">🔋</button>
     <button class="icon-btn" id="tb-mute" title="${a.muted ? 'Ligar o som' : 'Tirar o som'}">${a.muted ? '🔇' : '🔊'}</button>
+    <button class="btn ghost sm" id="tb-limpar" title="Limpa o cache e recarrega esta conta. O login continua e ela volta a caçar sozinha.">🧹 Limpar memória</button>
     <button class="btn ghost sm" id="tb-reload" title="Recarregar a página desta conta (o login continua salvo). Atalho: F5 ou Ctrl+R com a conta clicada.">${a.carregando ? '⟳ Recarregando...' : '⟳ Recarregar'}</button>
     <button class="btn ghost sm" id="tb-rename">Renomear</button>
     <button class="btn ghost sm" id="tb-remove">Remover</button>`;
@@ -240,6 +249,7 @@ function renderToolbar() {
   $('#tb-mute').onclick = () => act('deck:mute', a.id, !a.muted);
   $('#tb-eco').onclick = () => act('deck:eco', a.id, !a.eco);
   $('#tb-reload').onclick = () => act('deck:reload', a.id);
+  $('#tb-limpar').onclick = () => act('deck:limpar', a.id);
   $('#tb-remove').onclick = () => act('deck:remove', a.id);
   $('#tb-rename').onclick = () => {
     const span = $('#tb-info');
@@ -497,7 +507,9 @@ function renderAjustes() {
     sw('aj-ecofundo', state.economia.ecoFundo, '🔋 Economia de energia nas contas no fundo', 'As contas que não estão na tela ficam só com Equipe, Esta Sessão e a caçada, sem o mapa. A caçada continua normal. Em cada conta também dá pra ligar pelo botão 🔋.'),
     sel('aj-ecotam', state.economia.tamanho || 'medio', [['pequeno', 'Pequeno'], ['medio', 'Médio'], ['grande', 'Grande']], '🔋 Tamanho dos painéis', 'Até que tamanho a Equipe, a Esta Sessão e a caçada crescem na conta grande ou sozinha. Nos quadros pequenos eles só ocupam o quadro.'),
     sw('aj-fanim', state.economia.fundoSemAnimacao, 'Contas no fundo sem animações', 'Desliga as animações das páginas que não estão na tela, para gastar menos o PC.'),
-    sel('aj-mb', state.economia.limiteMb, [[0, 'Desligado'], [800, '800 MB'], [1000, '1 GB'], [1500, '1,5 GB'], [2000, '2 GB'], [3000, '3 GB']], 'Reabrir a conta que passar de', `A conta que usar mais memória que isso é reaberta sozinha. Agora: ${state.accounts.map((a) => `${esc(a.name)} ${a.memMb ? nf(a.memMb) + ' MB' : '—'}`).join(' · ')}.`),
+    sel('aj-mb', state.economia.otimizarMb, [[0, 'Desligado'], [900, '900 MB'], [1200, '1,2 GB'], [1500, '1,5 GB'], [2000, '2 GB']], '🧹 Limpar a memória da conta que passar de', `Limpa o cache e recarrega a conta, uma por vez. O login continua e ela volta a caçar sozinha (e com a 🔋, se estava). Agora: ${state.accounts.map((a) => `${esc(a.name)} ${a.memMb ? fmtMem(a.memMb) : '—'}`).join(' · ')}.`),
+    sel('aj-mbh', state.economia.otimizarHoras, [[0, 'Desligado'], [1, 'A cada 1 hora'], [2, 'A cada 2 horas'], [3, 'A cada 3 horas'], [6, 'A cada 6 horas']], '🧹 Limpar também de tempos em tempos', 'Mesmo sem passar do limite. As contas são limpas uma por vez, com alguns minutos entre uma e outra, e nunca a conta que você está olhando agora.'),
+    `<div class="item"><div class="grow"><b>🧹 Limpar a memória de todas agora</b><small>Uma conta por vez; cada uma leva uns 30 segundos pra voltar a caçar.</small></div><button class="btn ghost sm" id="aj-limpar">Limpar</button></div>`,
     '<h2 class="sec">Outros</h2>',
     `<div class="item"><div class="grow"><b>Apagar todos os recordes</b><small>Não dá para desfazer. Exporte antes se quiser guardar.</small></div><button class="btn ghost sm" id="aj-zerar">Apagar</button></div>`,
     `<div class="item"><div class="grow"><b>PokeDeck ${esc(state.versao)}</b><small>Até ${state.max} contas. Os logins ficam só neste PC.</small></div></div>`,
@@ -518,7 +530,9 @@ function renderAjustes() {
   on('#aj-fanim', (v) => act('deck:settings', { economia: { fundoSemAnimacao: v } }));
   $('#aj-semxp').addEventListener('change', (e) => act('deck:settings', { vigia: { semXpMin: Number(e.target.value) }, avisos: { semXp: Number(e.target.value) > 0 } }));
   $('#aj-ecotam').addEventListener('change', (e) => act('deck:settings', { economia: { tamanho: e.target.value } }));
-  $('#aj-mb').addEventListener('change', (e) => act('deck:settings', { economia: { limiteMb: Number(e.target.value) } }));
+  $('#aj-mb').addEventListener('change', (e) => act('deck:settings', { economia: { otimizarMb: Number(e.target.value) } }));
+  $('#aj-mbh').addEventListener('change', (e) => act('deck:settings', { economia: { otimizarHoras: Number(e.target.value) } }));
+  $('#aj-limpar').addEventListener('click', () => { act('deck:limpar:todas'); toast('Limpando a memória das contas, uma por vez...'); });
   $('#aj-zerar').addEventListener('click', async () => {
     const b = $('#aj-zerar');
     if (b.dataset.conf) { recordes = await window.deck.invoke('deck:recorde:apagar', '*'); toast('Recordes apagados.'); renderAjustes(); }
@@ -542,7 +556,7 @@ function renderVivo() {
   if (!state) return;
   if (page === 'home') renderHome();
   if (page === 'jogo') { renderTabs(); if (!$('#tb-nome')) renderToolbar(); if (emGrade()) renderGrade(); }
-  { const b = $('#tb-reload'), a = state.accounts.find((x) => x.id === state.selected); if (b && a) b.textContent = a.carregando ? '⟳ Recarregando...' : '⟳ Recarregar'; }
+  { const b = $('#tb-reload'), a = state.accounts.find((x) => x.id === state.selected); if (b && a) b.textContent = a.carregando ? '⟳ Recarregando...' : '⟳ Recarregar'; const c = $('#tb-limpar'); if (c && a) c.textContent = a.limpando === 'agora' ? '🧹 Limpando...' : a.limpando === 'fila' ? '🧹 Na fila' : '🧹 Limpar memória' + (a.memMb ? ` (${fmtMem(a.memMb)})` : ''); if (c && a) c.classList.toggle('alta', !!(a.memMb && memAlta(a.memMb))); }
 }
 setInterval(renderVivo, 15000);
 setInterval(() => { if (page === 'diario') carregarDiario(); }, 60000);

@@ -76,7 +76,7 @@ const DEFAULT_CONFIG = {
   zoomGrade: 0.67,        // zoom das contas na tela dividida
   gradeModo: 'igual',     // tela dividida: 'igual' (grade) ou 'destaque' (uma grande e as outras no canto)
   vigia: { semXpMin: 10, reabrirTravada: true, reconectar: true }, // semXpMin 0 = desligado
-  economia: { fundoSemSom: true, fundoSemAnimacao: true, limiteMb: 0, ecoFundo: false, tamanho: 'medio' }, // tamanho: dos painéis da 🔋 (pequeno/medio/grande) // ecoFundo: Economia de energia nas contas que não estão na tela // limiteMb 0 = desligado
+  economia: { fundoSemSom: true, fundoSemAnimacao: true, limiteMb: 0, ecoFundo: false, tamanho: 'medio', otimizarMb: 1200, otimizarHoras: 3 }, // otimizar: 🧹 limpar a memória da conta (limite em MB e a cada X horas; 0 = desligado); limiteMb: antigo, não é mais usado // tamanho: dos painéis da 🔋 (pequeno/medio/grande) // ecoFundo: Economia de energia nas contas que não estão na tela // limiteMb 0 = desligado
   janela: null,
 };
 let config;
@@ -224,7 +224,7 @@ function send(ch, payload) { if (win && !win.isDestroyed()) win.webContents.send
 const account = (id) => config.accounts.find((a) => a.id === id);
 function snapshot() {
   return {
-    accounts: config.accounts.map((a) => ({ ...a, leitura: leituras.get(a.id) || null, logadoDesde: logadoDesde.get(a.id) || null, memMb: memoria.get(a.id) || null, shinys: shinysDaConta(a.id), carregando: recarregando.has(a.id) })),
+    accounts: config.accounts.map((a) => ({ ...a, leitura: leituras.get(a.id) || null, logadoDesde: logadoDesde.get(a.id) || null, memMb: memoria.get(a.id) || null, shinys: shinysDaConta(a.id), carregando: recarregando.has(a.id), limpando: limpandoAgora === a.id ? 'agora' : filaLimpar.some((f) => f.id === a.id) ? 'fila' : null })),
     selected: config.selected, max: MAX_ACCOUNTS, principal: config.principal,
     bandeja: config.bandeja, iniciarComPC: config.iniciarComPC, avisos: config.avisos,
     grade: config.grade, zoomGrade: config.zoomGrade, gradeModo: config.gradeModo, destaque: destaqueId(), vigia: config.vigia, economia: config.economia,
@@ -269,6 +269,7 @@ function recarregar(id) {
   v.webContents.loadURL(GAME).catch(() => {});
   setTimeout(() => { if (recarregando.get(id) === t && recarregando.delete(id)) pushState(); }, 60000); // se a página nunca terminar
 }
+function limparTodas() { for (const a of config.accounts) pedirLimpeza(a.id, 'você pediu', true); }
 function recarregarTodas() { for (const a of config.accounts) recarregar(a.id); }
 function createTray() {
   const img = fs.existsSync(ICON) ? nativeImage.createFromPath(ICON).resize({ width: 16, height: 16 }) : nativeImage.createEmpty();
@@ -277,6 +278,7 @@ function createTray() {
   const menu = () => Menu.buildFromTemplate([
     { label: 'Abrir o PokeDeck', click: showWin },
     { label: '⟳ Recarregar todas as contas', click: recarregarTodas },
+    { label: '🧹 Limpar a memória de todas', click: () => limparTodas() },
     { type: 'separator' },
     ...config.accounts.map((a) => { const l = leituras.get(a.id); return { label: `${a.name}: ${l && l.eta ? '⏱ ' + l.eta : l && l.logado ? 'caçando' : 'sem leitura'}`, enabled: false }; }),
     { type: 'separator' },
@@ -521,10 +523,65 @@ function medirMemoria() {
     if (!kb) continue;
     const mb = Math.round(kb / 1024);
     memoria.set(id, mb);
-    const lim = config.economia.limiteMb;
-    if (lim > 0 && mb > lim) reabrir(id, `estava usando ${mb} MB (o limite é ${lim} MB)`);
   }
+  verOtimizar();
   pushState();
+}
+
+// ---------- 🧹 Limpar memória ----------
+// A página do jogo vai acumulando memória com as horas (chega a 1 GB ou mais). O que devolve tudo é recarregar.
+// Antes, limpamos o cache HTTP e o cache de código da sessão da conta. Cookies, localStorage e IndexedDB
+// ficam: o login continua. A conta volta pro jogo sozinha (a reconexão clica em "Jogar grátis" e "Continuar")
+// e a 🔋 volta quando a página termina de carregar. É uma conta por vez: a próxima só começa quando a anterior
+// voltou logada (ou depois de 2 min). As automáticas ainda esperam 3 min entre uma e outra, e não mexem na
+// conta que você está olhando agora (esperam até 30 min você parar).
+const filaLimpar = []; // { id, motivo, manual, desde }
+let limpandoAgora = null, ultimaLimpeza = 0;
+const limpaEm = new Map(); // id -> quando foi limpa
+function pedirLimpeza(id, motivo, manual = false) {
+  if (!views.has(id) || limpandoAgora === id || filaLimpar.some((f) => f.id === id)) return;
+  filaLimpar.push({ id, motivo, manual, desde: Date.now() });
+  pushState();
+  andarFila();
+}
+function contaEmFoco(id) {
+  if (!win || !win.isVisible() || !win.isFocused() || !estaOlhando()) return false;
+  return id === (config.grade ? destaqueId() : config.selected);
+}
+async function andarFila() {
+  if (limpandoAgora || !filaLimpar.length) return;
+  const agora = Date.now();
+  const i = filaLimpar.findIndex((f) => f.manual || (agora - ultimaLimpeza > 3 * 60 * 1000 && (!contaEmFoco(f.id) || agora - f.desde > 30 * 60 * 1000)));
+  if (i < 0) return; // tenta de novo no próximo minuto (verOtimizar)
+  const f = filaLimpar.splice(i, 1)[0];
+  const v = views.get(f.id);
+  if (!v || v.webContents.isDestroyed()) return andarFila();
+  limpandoAgora = f.id; ultimaLimpeza = agora; pushState();
+  const ses = v.webContents.session;
+  try { await ses.clearCache(); } catch {}
+  try { await ses.clearCodeCaches({}); } catch {}
+  recarregar(f.id);
+  const ini = Date.now();
+  const t = setInterval(() => {
+    const l = leituras.get(f.id);
+    if ((l && l.logado && l.em > ini + 5000) || Date.now() - ini > 120000 || !views.has(f.id)) {
+      clearInterval(t);
+      limpandoAgora = null; limpaEm.set(f.id, Date.now());
+      pushState();
+      setTimeout(andarFila, 2000);
+    }
+  }, 2000);
+}
+function verOtimizar() {
+  const { otimizarMb: mb, otimizarHoras: h } = config.economia, agora = Date.now();
+  for (const [id] of views) {
+    const desde = Math.max(carregouEm.get(id) || 0, limpaEm.get(id) || 0);
+    if (!desde || agora - desde < 15 * 60 * 1000) continue; // acabou de carregar: dá um tempo
+    const usa = memoria.get(id) || 0;
+    if (mb > 0 && usa > mb) pedirLimpeza(id, `estava usando ${usa} MB`);
+    else if (h > 0 && agora - desde > h * 3600 * 1000) pedirLimpeza(id, `fazia ${h} h que não limpava`);
+  }
+  andarFila();
 }
 
 // ---------- Leituras e avisos ----------
@@ -687,6 +744,8 @@ function setupIpc() {
   ipcMain.handle('deck:zoom', (_e, id, z) => { const a = account(id); if (a) { a.zoom = Math.max(0.5, Math.min(1.5, Number(z) || 1)); saveConfig(); aplicarFundo(id); } return snapshot(); });
   ipcMain.handle('deck:reload', (_e, id) => { recarregar(id); return snapshot(); });
   ipcMain.handle('deck:reload:todas', () => { recarregarTodas(); return snapshot(); });
+  ipcMain.handle('deck:limpar', (_e, id) => { pedirLimpeza(id, 'você pediu', true); return snapshot(); });
+  ipcMain.handle('deck:limpar:todas', () => { limparTodas(); return snapshot(); });
   ipcMain.handle('deck:move', (_e, id, dir) => {
     const i = config.accounts.findIndex((a) => a.id === id), j = i + (dir < 0 ? -1 : 1);
     if (i >= 0 && j >= 0 && j < config.accounts.length) { [config.accounts[i], config.accounts[j]] = [config.accounts[j], config.accounts[i]]; fixarPrincipal(); saveConfig(); }
@@ -708,7 +767,8 @@ function setupIpc() {
       if (s.economia && typeof s.economia === 'object') {
         for (const k of ['fundoSemSom', 'fundoSemAnimacao', 'ecoFundo']) if (k in s.economia) config.economia[k] = !!s.economia[k];
         if (ECO_MAX[s.economia.tamanho]) { config.economia.tamanho = s.economia.tamanho; for (const id of ecoCss.keys()) { const v = views.get(id); if (v && !v.webContents.isDestroyed()) v.webContents.executeJavaScript(ECO_JS(true)).catch(() => {}); } }
-        if ('limiteMb' in s.economia) config.economia.limiteMb = Math.max(0, Math.min(16000, s.economia.limiteMb | 0));
+        if ('otimizarMb' in s.economia) config.economia.otimizarMb = Math.max(0, Math.min(16000, s.economia.otimizarMb | 0));
+        if ('otimizarHoras' in s.economia) config.economia.otimizarHoras = Math.max(0, Math.min(48, Number(s.economia.otimizarHoras) || 0));
       }
       saveConfig();
       layout();
