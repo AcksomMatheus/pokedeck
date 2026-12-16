@@ -96,7 +96,7 @@ function criarSniper(ctx) {
     const alvo = alvos[r.vez++ % alvos.length];
     r.ocupado = true; mudar(id, `olhando ${alvo.nome || alvo.sp}...`);
     try {
-      const res = await pedir(wc, 'sniper:buscar', { sp: alvo.sp, nome: alvo.nome || alvo.sp, shiny: alvo.shiny, tierMin: alvo.tierMin }, 30000);
+      const res = await pedir(wc, 'sniper:buscar', { sp: alvo.sp, nome: alvo.nome || alvo.sp, shiny: alvo.shiny, tierMin: alvo.tierMin, telaOk: !!c.telaOk }, 120000);
       if (res) verNoMercado(res);
       if (!res || res.erro) { mudar(id, `não deu pra ler o Mercado: ${(res && res.erro) || 'sem resposta'}`); return; }
       const saldo = Number(res.saldo);
@@ -123,7 +123,7 @@ function criarSniper(ctx) {
       comprando = true;
       try {
         mudar(id, `comprando ${desc}...`);
-        const cp = await pedir(wc, 'sniper:comprar', { id: x.id, sp: x.sp, tier: x.tier, shiny: !!x.shiny, price: x.price }, 30000);
+        const cp = await pedir(wc, 'sniper:comprar', { id: x.id, sp: x.sp, tier: x.tier, shiny: !!x.shiny, price: x.price, modo: res.modo, soShiny: alvo.shiny === 'sim', reserva: c.reserva }, 40000);
         if (cp && cp.ok) {
           c.dia.gasto += x.price; c.dia.porAlvo[alvo.id] = feitas + 1;
           anotar(id, { tipo: 'comprou', anuncio: x.id, alvo: alvo.id, desc, preco: x.price });

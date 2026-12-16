@@ -443,11 +443,116 @@ const { ipcRenderer, webFrame } = require('electron');
     },
   };
   var snOcupado = false;
+
+  // ---- Por trás da tela: a conexão do próprio jogo ----
+  // Este trecho roda no mundo da página. Ele acha, nos arquivos que o jogo já carregou, o serviço da conexão
+  // (a classe com resolveServerUrl/send) e a função de tier do jogo. Guarda a instância na próxima mensagem
+  // que o jogo mandar (o ping) e devolve o send original. Depois pede a lista com a mesma mensagem que a tela
+  // do Mercado manda ({type:"poke-action", action:{op:"mk-list", sp, shiny, sort:"price", page:0}}), codificada
+  // pelo próprio jogo, e lê a resposta já decodificada (poke-event com q e rows). Nada aparece na tela.
+  // Compra: a mesma mensagem do botão Confirmar ({op:"mk-buy", id, price}).
+  function snGancho() {
+    const MARCA = Symbol.for('pokedeck.sniper.gancho');
+    if (window[MARCA]) return;
+    window[MARCA] = true;
+    let inst = null, tierFn = null, achando = null, erro = '';
+    const esperas = new Map(); // chave da consulta -> [resolve]
+    const eventos = []; // poke-event recentes (pra ver o resultado da compra)
+    const chave = (q) => `${q.sp}|${q.shiny ? 1 : 0}|${q.sort}|${q.page}|${q.tier ?? ''}|${q.cur ?? ''}`;
+    const responder = (d) => document.dispatchEvent(new CustomEvent('pokedeck:sn:r', { detail: JSON.stringify(d) }));
+    function escutar(o) {
+      o.messages$.subscribe((m) => {
+        if (!m || m.type !== 'poke-event' || !m.event) return;
+        const ev = m.event;
+        if (ev.q && Array.isArray(ev.rows)) { const k = chave(ev.q), fs = esperas.get(k); if (fs) { esperas.delete(k); fs.forEach((fn) => fn(ev)); } return; }
+        eventos.push({ em: Date.now(), kind: String(ev.kind || ''), txt: JSON.stringify(ev).slice(0, 300) });
+        if (eventos.length > 30) eventos.shift();
+      });
+    }
+    function achar() {
+      if (achando) return achando;
+      achando = (async () => {
+        const urls = [...new Set(performance.getEntriesByType('resource').map((r) => r.name).filter((u) => u.startsWith(location.origin) && /\.js(\?|$)/.test(u)))];
+        let cls = null;
+        for (const u of urls) {
+          if (cls && tierFn) break;
+          let txt = ''; try { txt = await (await fetch(u, { cache: 'force-cache' })).text(); } catch { continue; }
+          const ehSocket = !cls && txt.includes('resolveServerUrl') && txt.includes('messages$');
+          const ehDados = !tierFn && txt.includes('dex:1,name:"Bulbasaur"');
+          if (!ehSocket && !ehDados) continue;
+          const mod = await import(u);
+          for (const v of Object.values(mod)) {
+            if (typeof v !== 'function') continue;
+            if (ehSocket && v.prototype && typeof v.prototype.resolveServerUrl === 'function' && typeof v.prototype.send === 'function') cls = v;
+            if (ehDados && /^function \w+\((\w)\)\{return \1\?\.iv\?\w+\(\1\)\.tier:null\}$/.test(String(v))) tierFn = v;
+          }
+        }
+        if (!cls || !tierFn) { erro = !cls ? 'não achei a conexão do jogo' : 'não achei o tier do jogo'; achando = null; return; }
+        if (inst) return;
+        const original = cls.prototype.send;
+        await new Promise((ok) => {
+          cls.prototype.send = function (m) { if (!inst) { inst = this; cls.prototype.send = original; escutar(this); ok(); } return original.apply(this, arguments); };
+          setTimeout(() => { if (!inst) { cls.prototype.send = original; erro = 'o jogo não mandou nada pela conexão'; achando = null; } ok(); }, 90000);
+        });
+      })();
+      return achando;
+    }
+    function listar(q, ms) {
+      return new Promise((ok) => {
+        const k = chave(q);
+        const fim = (ev) => { clearTimeout(t); ok(ev); };
+        const t = setTimeout(() => { esperas.set(k, (esperas.get(k) || []).filter((fn) => fn !== fim)); ok(null); }, ms);
+        esperas.set(k, [...(esperas.get(k) || []), fim]);
+        inst.send({ type: 'poke-action', action: { op: 'mk-list', ...q } });
+      });
+    }
+    const linha = (r) => ({ id: Number(r.id), sp: String(r.sp || ''), price: Number(r.price), cur: r.cur ? String(r.cur) : '', lv: r.lv ? Number(r.lv) : null, tier: tierFn(r) || '', shiny: !!r.sh, mine: !!r.mine });
+    document.addEventListener('pokedeck:sn:q', async (e) => {
+      let p; try { p = JSON.parse(e.detail); } catch { return; }
+      try {
+        if (p.op === 'pronto') { await achar(); return responder({ n: p.n, ok: !!(inst && tierFn), erro }); }
+        if (!inst || !tierFn || !inst.connected) return responder({ n: p.n, erro: !inst ? (erro || 'ainda ligando') : !inst.connected ? 'a conexão do jogo caiu' : erro });
+        if (p.op === 'listar') {
+          const ev = await listar({ sp: p.sp, shiny: !!p.shiny, sort: 'price', page: 0 }, 8000);
+          if (!ev) return responder({ n: p.n, erro: 'o jogo não respondeu a lista' });
+          return responder({ n: p.n, rows: ev.rows.filter((r) => !r.good).map(linha) });
+        }
+        if (p.op === 'comprar') {
+          const desde = Date.now();
+          inst.send({ type: 'poke-action', action: { op: 'mk-buy', id: Number(p.id), price: Number(p.price) } });
+          await new Promise((r) => setTimeout(r, 2500));
+          return responder({ n: p.n, eventos: eventos.filter((x) => x.em >= desde) });
+        }
+      } catch (err) { responder({ n: p.n, erro: String((err && err.message) || err).slice(0, 120) }); }
+    });
+  }
+  let snGanchoPosto = false, snSeq = 0;
+  function snFundo(op, d, ms = 15000) {
+    if (!snGanchoPosto) { snGanchoPosto = true; webFrame.executeJavaScript('(' + snGancho.toString() + ')()').catch(() => { snGanchoPosto = false; }); }
+    return new Promise((ok) => {
+      const n = ++snSeq;
+      const h = (e) => { let r; try { r = JSON.parse(e.detail); } catch { return; } if (r.n !== n) return; document.removeEventListener('pokedeck:sn:r', h); clearTimeout(t); ok(r); };
+      const t = setTimeout(() => { document.removeEventListener('pokedeck:sn:r', h); ok({ erro: 'sem resposta da página' }); }, ms);
+      document.addEventListener('pokedeck:sn:r', h);
+      setTimeout(() => document.dispatchEvent(new CustomEvent('pokedeck:sn:q', { detail: JSON.stringify({ n, op, ...d }) })), 50);
+    });
+  }
+  // O Mercado aberto na tela: não consulta por trás pra não bagunçar o que você está vendo.
+  const snMercadoNaTela = () => !!sn.painel();
+  async function snFundoPronto() { const r = await snFundo('pronto', {}, 100000); return r && r.ok ? '' : (r && r.erro) || 'sem resposta'; }
   const snResponder = (n, r) => ipcRenderer.send('game:sniper:resposta', { n, ...r });
   ipcRenderer.on('sniper:buscar', async (_e, q) => {
     if (snOcupado) return snResponder(q.n, { erro: 'ocupado' });
     snOcupado = true;
     try {
+      if (snMercadoNaTela()) return snResponder(q.n, { erro: 'o Mercado está aberto na tela: olho na próxima' });
+      const falta = await snFundoPronto();
+      if (!falta) {
+        const r = await snFundo('listar', { sp: q.sp, shiny: q.shiny === 'sim' });
+        if (r.erro) return snResponder(q.n, { erro: r.erro });
+        return snResponder(q.n, { rows: r.rows.filter((x) => x.cur === ''), saldo: sn.saldo(), modo: 'fundo' });
+      }
+      if (!q.telaOk) return snResponder(q.n, { erro: 'não consegui ler o Mercado por trás (' + falta + ')' });
       if (!(await sn.abrirMercado())) return snResponder(q.n, { erro: 'não achei o botão do Mercado' });
       await sn.ate(() => sn.vitrine().length, 3000);
       const vistos = sn.vitrine();
@@ -476,6 +581,26 @@ const { ipcRenderer, webFrame } = require('electron');
     if (snOcupado) return snResponder(q.n, { ok: false, motivo: 'ocupado' });
     snOcupado = true;
     try {
+      if (q.modo === 'fundo') {
+        // Confere de novo, na hora, com uma lista nova: o anúncio tem que estar lá igualzinho.
+        const r = await snFundo('listar', { sp: q.sp, shiny: !!q.soShiny });
+        if (r.erro) return snResponder(q.n, { ok: false, motivo: r.erro });
+        const x = (r.rows || []).find((l) => l.id === Number(q.id));
+        if (!x) return snResponder(q.n, { ok: false, motivo: 'o anúncio sumiu' });
+        if (x.price !== Number(q.price) || x.cur !== '' || x.mine || x.tier !== String(q.tier || '').toUpperCase() || x.shiny !== !!q.shiny || sn.norm(x.sp) !== sn.norm(q.sp)) {
+          return snResponder(q.n, { ok: false, motivo: 'o anúncio mudou (preço, tier ou shiny)' });
+        }
+        const antes = sn.saldo();
+        if (!Number.isFinite(antes)) return snResponder(q.n, { ok: false, motivo: 'não consegui ler o saldo' });
+        if (antes - x.price < Number(q.reserva || 0)) return snResponder(q.n, { ok: false, motivo: 'o saldo ficaria abaixo da reserva' });
+        const c = await snFundo('comprar', { id: x.id, price: x.price });
+        const depois = await sn.ate(() => { const v = sn.saldo(); return Number.isFinite(v) && antes - v >= x.price * 0.99 ? v : 0; }, 10000, 400);
+        if (depois) return snResponder(q.n, { ok: true, saldo: depois });
+        const de = await snFundo('listar', { sp: q.sp, shiny: !!q.soShiny });
+        const aindaLa = !de.erro && (de.rows || []).some((l) => l.id === x.id);
+        const ev = ((c && c.eventos) || []).map((e) => e.kind).filter(Boolean).join(', ');
+        return snResponder(q.n, { ok: false, motivo: aindaLa ? 'o jogo não confirmou a compra' + (ev ? ' (' + ev + ')' : '') : 'alguém comprou antes' });
+      }
       const x = sn.linhas(q.sp).find((l) => l.id === Number(q.id));
       if (!x || !x.b) return snResponder(q.n, { ok: false, motivo: 'o anúncio sumiu' });
       if (x.price !== Number(q.price) || x.cur !== '' || x.tier !== String(q.tier || '').toUpperCase() || x.shiny !== !!q.shiny || sn.norm(x.sp) !== sn.norm(q.sp)) {
