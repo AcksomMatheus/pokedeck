@@ -635,7 +635,7 @@ function renderSniper() {
       <h2 class="sec">Travas desta conta</h2>
       <label>Gasto máximo por dia <input id="sn-limite" type="number" min="0" step="10000" value="${c.limiteDia}"> PokeGold</label>
       <label>Nunca deixar o saldo abaixo de <input id="sn-reserva" type="number" min="0" step="10000" value="${c.reserva}"> PokeGold</label>
-      <label>Olhar o Mercado a cada <input id="sn-int" type="number" min="30" step="10" value="${c.intervaloS}"> segundos <small>(mínimo 30, com variação)</small></label>
+      <label>Olhar o Mercado a cada <select id="sn-int">${[5, 10, 15, 30, 60].concat([5, 10, 15, 30, 60].includes(c.intervaloS) ? [] : [c.intervaloS]).map((v) => `<option value="${v}"${c.intervaloS === v ? ' selected' : ''}>${v} segundos</option>`).join('')}</select> <small>(com uma pequena variação; com vários alvos, um por vez)</small></label>
     </div>
     <div class="card">
       <h2 class="sec">Histórico (todas as contas) <button class="btn ghost sm" id="sn-limpar">Limpar</button></h2>

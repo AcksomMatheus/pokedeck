@@ -17,7 +17,7 @@
 const normSp = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const TIERS = ['D', 'C', 'B', 'A', 'S']; // do pior pro melhor
 const tierOk = (t, min) => !min || TIERS.indexOf(String(t || '').toUpperCase()) >= TIERS.indexOf(min);
-const CONTA_PADRAO = () => ({ ligado: false, simular: true, intervaloS: 60, limiteDia: 300000, reserva: 100000, alvos: [], dia: { data: '', gasto: 0, porAlvo: {} } });
+const CONTA_PADRAO = () => ({ ligado: false, simular: true, intervaloS: 15, limiteDia: 300000, reserva: 100000, alvos: [], dia: { data: '', gasto: 0, porAlvo: {} } });
 const hoje = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const nf = (n) => Math.round(n).toLocaleString('pt-BR');
 const num = (v, min, max, def) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : def; };
@@ -79,7 +79,7 @@ function criarSniper(ctx) {
     const c = conf(id), r = run(id);
     clearTimeout(r.timer);
     if (!c.ligado || !account(id)) { r.proximaEm = 0; return mudar(id, 'desligado'); }
-    const espera = Math.max(30000, Math.max(30, c.intervaloS) * 1000 * (0.8 + Math.random() * 0.4)); // ±20%, nunca menos de 30 s
+    const espera = Math.max(4000, Math.max(5, c.intervaloS) * 1000 * (0.85 + Math.random() * 0.3)); // ±15%, nunca menos de 5 s
     r.proximaEm = Date.now() + espera;
     r.timer = setTimeout(() => rodada(id), espera);
     pushState();
@@ -100,6 +100,7 @@ function criarSniper(ctx) {
     r.ocupado = true; mudar(id, `olhando ${alvo.nome || alvo.sp}...`);
     try {
       const res = await pedir(wc, 'sniper:buscar', { sp: alvo.sp, nome: alvo.nome || alvo.sp, shiny: alvo.shiny, tierMin: alvo.tierMin, telaOk: !!c.telaOk }, 120000);
+      const vistoEm = Date.now();
       if (res) verNoMercado(res);
       if (!res || res.erro) { mudar(id, `não deu pra ler o Mercado: ${(res && res.erro) || 'sem resposta'}`); return; }
       const saldo = Number(res.saldo);
@@ -129,7 +130,8 @@ function criarSniper(ctx) {
         const cp = await pedir(wc, 'sniper:comprar', { id: x.id, sp: x.sp, tier: x.tier, shiny: !!x.shiny, price: x.price, modo: res.modo, soShiny: alvo.shiny === 'sim', reserva: c.reserva }, 150000);
         if (cp && cp.ok) {
           c.dia.gasto += x.price; c.dia.porAlvo[alvo.id] = feitas + 1;
-          anotar(id, { tipo: 'comprou', anuncio: x.id, alvo: alvo.id, desc, preco: x.price });
+          const tempo = Date.now() - vistoEm;
+          anotar(id, { tipo: 'comprou', anuncio: x.id, alvo: alvo.id, desc, preco: x.price, tempo, motivo: `${(tempo / 1000).toFixed(1).replace('.', ',')} s do anúncio visto até comprado${cp.conferiu ? ' (com reconsulta)' : ''}` });
           if (ctx.onCompra) ctx.onCompra(a, x);
           notify(`🎯 ${a.name} comprou`, `${desc}. Hoje: ${nf(c.dia.gasto)} de ${nf(c.limiteDia)}.`);
           mudar(id, `comprou ${desc}`);
@@ -181,7 +183,7 @@ function criarSniper(ctx) {
     if (!account(id) || !s || typeof s !== 'object') return;
     const c = conf(id);
     if ('simular' in s) c.simular = !!s.simular;
-    if ('intervaloS' in s) c.intervaloS = num(s.intervaloS, 30, 3600, 60);
+    if ('intervaloS' in s) c.intervaloS = num(s.intervaloS, 5, 3600, 15);
     if ('limiteDia' in s) c.limiteDia = num(s.limiteDia, 0, 1e9, 300000);
     if ('reserva' in s) c.reserva = num(s.reserva, 0, 1e9, 100000);
     if (Array.isArray(s.alvos)) {

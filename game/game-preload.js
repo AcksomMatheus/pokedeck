@@ -387,7 +387,9 @@ const { ipcRenderer, webFrame } = require('electron');
     dorme: (ms) => new Promise((r) => setTimeout(r, ms)),
     async ate(fn, ms, passo = 250) { const fim = Date.now() + ms; while (Date.now() < fim) { const v = fn(); if (v) return v; await sn.dorme(passo); } return fn(); },
     saldo() {
-      const el = [...document.querySelectorAll('.mk-bal')].find((e) => /ui-moeda/.test((e.querySelector('img') || {}).src || '')) || document.querySelector('.header-gold-count.pm-gold-count');
+      // O número que o próprio jogo atualiza no cabeçalho. (O saldo da janela do Mercado fica parado quando ela
+      // está fechada, e o .pm-gold-count é só a animação por cima.)
+      const el = document.querySelector('#header-gold .header-gold-count:not(.pm-gold-count)') || document.querySelector('.header-gold-count:not(.pm-gold-count)') || document.querySelector('.header-gold-count');
       const n = el ? Number(String(el.textContent).replace(/\D/g, '')) : NaN;
       return Number.isFinite(n) && el && /\d/.test(el.textContent) ? n : NaN;
     },
@@ -498,9 +500,9 @@ const { ipcRenderer, webFrame } = require('electron');
       return achando;
     }
     // Uma consulta. O jogo espera pelo menos 330 ms entre consultas e, sem resposta em 5 s, tenta de novo (até 2
-    // vezes): aqui é igual, só que mais devagar, com 1,5 s entre consultas e 6 s de espera.
+    // vezes): aqui é igual, com 0,4 s entre consultas e 6 s de espera.
     let ultimaQ = 0;
-    const ESPACO_MS = 1500, ESPERA_MS = 6000, TENTATIVAS = 3;
+    const ESPACO_MS = 400, ESPERA_MS = 6000, TENTATIVAS = 3;
     async function listar1(q) {
       const falta = ultimaQ + ESPACO_MS - Date.now();
       if (falta > 0) await new Promise((r) => setTimeout(r, falta));
@@ -535,13 +537,13 @@ const { ipcRenderer, webFrame } = require('electron');
         if (p.op === 'comprar') {
           const desde = Date.now();
           inst.send({ type: 'poke-action', action: { op: 'mk-buy', id: Number(p.id), price: Number(p.price) } });
-          await new Promise((r) => setTimeout(r, 2500));
-          return responder({ n: p.n, eventos: eventos.filter((x) => x.em >= desde) });
+          return responder({ n: p.n, desde });
         }
+        if (p.op === 'eventos') return responder({ n: p.n, eventos: eventos.filter((x) => x.em >= Number(p.desde || 0)) });
       } catch (err) { responder({ n: p.n, erro: String((err && err.message) || err).slice(0, 120) }); }
     });
   }
-  let snGanchoPosto = false, snSeq = 0;
+  let snGanchoPosto = false, snSeq = 0, snUltima = null;
   function snFundo(op, d, ms = 15000) {
     if (!snGanchoPosto) { snGanchoPosto = true; webFrame.executeJavaScript('(' + snGancho.toString() + ')()').catch(() => { snGanchoPosto = false; }); }
     return new Promise((ok) => {
@@ -565,6 +567,7 @@ const { ipcRenderer, webFrame } = require('electron');
       if (!falta) {
         const r = await snFundo('listar', { sp: q.sp, shiny: q.shiny === 'sim' }, 40000);
         if (r.erro) return snResponder(q.n, { erro: r.erro });
+        snUltima = { sp: sn.norm(q.sp), em: Date.now(), rows: r.rows };
         return snResponder(q.n, { rows: r.rows.filter((x) => x.cur === ''), saldo: sn.saldo(), modo: 'fundo' });
       }
       if (!q.telaOk) return snResponder(q.n, { erro: 'não consegui ler o Mercado por trás (' + falta + ')' });
@@ -597,10 +600,15 @@ const { ipcRenderer, webFrame } = require('electron');
     snOcupado = true;
     try {
       if (q.modo === 'fundo') {
-        // Confere de novo, na hora, com uma lista nova: o anúncio tem que estar lá igualzinho.
-        const r = await snFundo('listar', { sp: q.sp, shiny: !!q.soShiny }, 40000);
-        // Sem a conferência não compra: fica pra próxima rodada, se o anúncio ainda estiver lá.
-        if (r.erro) return snResponder(q.n, { ok: false, repetir: true, motivo: 'não deu pra conferir o anúncio antes de comprar: ' + r.erro });
+        // Lista com menos de 3 s: compra direto (o pedido de compra leva o preço, e o jogo recusa se mudou).
+        // Mais velha que isso: pede a lista de novo e confere. Sem conferência não compra.
+        let r, conferiu = false;
+        if (snUltima && snUltima.sp === sn.norm(q.sp) && Date.now() - snUltima.em < 3000) r = { rows: snUltima.rows };
+        else {
+          r = await snFundo('listar', { sp: q.sp, shiny: !!q.soShiny }, 40000); conferiu = true;
+          if (r.erro) return snResponder(q.n, { ok: false, repetir: true, motivo: 'não deu pra conferir o anúncio antes de comprar: ' + r.erro });
+        }
+        snUltima = null;
         const x = (r.rows || []).find((l) => l.id === Number(q.id));
         if (!x) return snResponder(q.n, { ok: false, motivo: 'o anúncio sumiu' });
         if (x.price !== Number(q.price) || x.cur !== '' || x.mine || x.tier !== String(q.tier || '').toUpperCase() || x.shiny !== !!q.shiny || sn.norm(x.sp) !== sn.norm(q.sp)) {
@@ -610,11 +618,12 @@ const { ipcRenderer, webFrame } = require('electron');
         if (!Number.isFinite(antes)) return snResponder(q.n, { ok: false, motivo: 'não consegui ler o saldo' });
         if (antes - x.price < Number(q.reserva || 0)) return snResponder(q.n, { ok: false, motivo: 'o saldo ficaria abaixo da reserva' });
         const c = await snFundo('comprar', { id: x.id, price: x.price });
-        const depois = await sn.ate(() => { const v = sn.saldo(); return Number.isFinite(v) && antes - v >= x.price * 0.99 ? v : 0; }, 10000, 400);
-        if (depois) return snResponder(q.n, { ok: true, saldo: depois });
+        const depois = await sn.ate(() => { const v = sn.saldo(); return Number.isFinite(v) && antes - v >= x.price * 0.99 ? v : 0; }, 8000, 150);
+        if (depois) return snResponder(q.n, { ok: true, saldo: depois, conferiu });
         const de = await snFundo('listar', { sp: q.sp, shiny: !!q.soShiny }, 40000);
         const aindaLa = !de.erro && (de.rows || []).some((l) => l.id === x.id);
-        const ev = ((c && c.eventos) || []).map((e) => e.kind).filter(Boolean).join(', ');
+        const evs = await snFundo('eventos', { desde: c && c.desde });
+        const ev = ((evs && evs.eventos) || []).map((e) => e.kind).filter(Boolean).join(', ');
         return snResponder(q.n, { ok: false, motivo: aindaLa ? 'o jogo não confirmou a compra' + (ev ? ' (' + ev + ')' : '') : 'alguém comprou antes' });
       }
       const x = sn.linhas(q.sp).find((l) => l.id === Number(q.id));
