@@ -1,23 +1,22 @@
 // PokeDeck: 🎯 Sniper do Mercado, configurado conta por conta.
-// Cada conta tem os seus alvos (pokémon, tier mínimo, shiny, preço máximo), o seu limite por dia, a sua reserva
-// e o seu liga/desliga. Uma conta ligada fica de olho no Mercado do jogo e, quando aparece um anúncio que bate
-// com um alvo dela, compra pelo painel do Mercado do próprio jogo (os mesmos cliques de uma pessoa) ou, no modo
-// simular, só anota "compraria".
+// Cada conta tem os seus alvos (pokémon, tier mínimo, shiny, preço máximo), o seu saldo mínimo (reserva) e o seu
+// liga/desliga. Uma conta ligada consulta o Mercado pela conexão do próprio jogo e, quando aparece um anúncio que
+// bate com um alvo dela, compra com o mesmo pedido do botão Confirmar ou, no modo simular, só anota "compraria".
 //
 // Travas (todas aqui no processo principal, antes de pedir qualquer compra à página):
-//   - preço máximo por alvo; limite de gasto por dia da conta; limite de compras por dia por alvo;
-//   - nunca deixar o saldo da conta abaixo da reserva mínima;
+//   - preço máximo por alvo; máximo de compras por dia por alvo só se você preencher (vazio = sem limite);
+//   - nunca deixar o saldo da conta abaixo do saldo mínimo (a única trava de saldo; não há limite de gasto por dia);
 //   - uma compra por vez (no PokeDeck inteiro); o mesmo anúncio nunca é tentado duas vezes;
 //   - pausa quando a conta não está no jogo; tudo começa desligado ao abrir o PokeDeck;
 //   - ⏹ desliga na hora (na aba e na bandeja, "Desligar todos").
-// A página confere de novo o anúncio (pokémon, tier, preço) na tela logo antes de clicar em comprar.
+// Lista com mais de 3 s é conferida de novo antes da compra; depois, a compra é conferida pelo saldo.
 //
-// sniper.json: { contas: { "<id>": { ligado, simular, intervaloS, limiteDia, reserva, alvos: [...], dia: { data, gasto, porAlvo } } }, hist: [...] }
+// sniper.json: { contas: { "<id>": { ligado, simular, intervaloS, reserva, alvos: [...], dia: { data, gasto, porAlvo } } }, hist: [...], v }
 
 const normSp = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const TIERS = ['D', 'C', 'B', 'A', 'S']; // do pior pro melhor
 const tierOk = (t, min) => !min || TIERS.indexOf(String(t || '').toUpperCase()) >= TIERS.indexOf(min);
-const CONTA_PADRAO = () => ({ ligado: false, simular: true, intervaloS: 15, limiteDia: 300000, reserva: 100000, alvos: [], dia: { data: '', gasto: 0, porAlvo: {} } });
+const CONTA_PADRAO = () => ({ ligado: false, simular: true, intervaloS: 15, reserva: 100000, alvos: [], dia: { data: '', gasto: 0, porAlvo: {} } });
 const hoje = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const nf = (n) => Math.round(n).toLocaleString('pt-BR');
 const num = (v, min, max, def) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : def; };
@@ -27,7 +26,12 @@ function criarSniper(ctx) {
   const dados = readJson('sniper.json', { contas: {}, hist: [] });
   if (!dados.contas || typeof dados.contas !== 'object') dados.contas = {};
   if (!Array.isArray(dados.hist)) dados.hist = [];
-  for (const c of Object.values(dados.contas)) { Object.assign(c, { ...CONTA_PADRAO(), ...c }); c.ligado = false; } // tudo começa desligado
+  for (const c of Object.values(dados.contas)) {
+    Object.assign(c, { ...CONTA_PADRAO(), ...c }); c.ligado = false; // tudo começa desligado
+    delete c.limiteDia; // 0.5.5: não existe mais limite de gasto por dia
+    if (!(dados.v >= 2)) for (const x of c.alvos || []) x.maxDia = 0; // e o máximo por alvo virou opcional (vazio)
+  }
+  dados.v = 2;
   const rt = new Map(); // id -> { status, proximaEm, timer, vez }
   let comprando = false; // uma compra por vez, no PokeDeck inteiro
   const salvar = () => writeJson('sniper.json', dados);
@@ -95,7 +99,6 @@ function criarSniper(ctx) {
     const alvos = c.alvos.filter((x) => x.on && x.sp);
     if (!alvos.length) { mudar(id, 'sem alvos ligados'); return agendar(id); }
     virarDia(c);
-    if (c.dia.gasto >= c.limiteDia) { mudar(id, 'parado: chegou no limite do dia'); return agendar(id); }
     const alvo = alvos[r.vez++ % alvos.length];
     r.ocupado = true; mudar(id, `olhando ${alvo.nome || alvo.sp}...`);
     try {
@@ -112,8 +115,7 @@ function criarSniper(ctx) {
       const x = bons[0];
       const feitas = c.dia.porAlvo[alvo.id] || 0;
       const desc = `${alvo.nome || x.sp}${x.shiny ? ' ✦' : ''} tier ${x.tier || '?'}${x.lv ? ` Nv ${x.lv}` : ''} por ${nf(x.price)}`;
-      const motivoNao = feitas >= alvo.maxDia ? `já comprou ${feitas} hoje (limite do alvo)`
-        : c.dia.gasto + x.price > c.limiteDia ? `passaria do limite do dia (${nf(c.limiteDia)})`
+      const motivoNao = alvo.maxDia > 0 && feitas >= alvo.maxDia ? `já comprou ${feitas} hoje (o máximo que você pôs nesse alvo)`
         : !Number.isFinite(saldo) ? 'não consegui ler o saldo'
         : saldo - x.price < c.reserva ? `o saldo ficaria abaixo da reserva (${nf(c.reserva)})` : null;
       if (motivoNao) { anotar(id, { tipo: 'pulou', anuncio: x.id, alvo: alvo.id, desc, motivo: motivoNao }); mudar(id, `achou ${desc}, mas ${motivoNao}`); return; }
@@ -133,9 +135,8 @@ function criarSniper(ctx) {
           const tempo = Date.now() - vistoEm;
           anotar(id, { tipo: 'comprou', anuncio: x.id, alvo: alvo.id, desc, preco: x.price, tempo, motivo: `${(tempo / 1000).toFixed(1).replace('.', ',')} s do anúncio visto até comprado${cp.conferiu ? ' (com reconsulta)' : ''}` });
           if (ctx.onCompra) ctx.onCompra(a, x);
-          notify(`🎯 ${a.name} comprou`, `${desc}. Hoje: ${nf(c.dia.gasto)} de ${nf(c.limiteDia)}.`);
+          notify(`🎯 ${a.name} comprou`, `${desc}. Hoje: ${nf(c.dia.gasto)} gastos.`);
           mudar(id, `comprou ${desc}`);
-          if (c.dia.gasto >= c.limiteDia) notify(`🎯 Sniper de ${a.name} parou`, `Chegou no limite do dia (${nf(c.limiteDia)} PokeGold).`);
         } else if (cp && cp.repetir) {
           anotar(id, { tipo: 'adiou', anuncio: x.id, alvo: alvo.id, desc, motivo: cp.motivo + '. Não comprei; tento de novo na próxima olhada.' });
           mudar(id, `vai tentar de novo: ${desc}`);
@@ -184,7 +185,6 @@ function criarSniper(ctx) {
     const c = conf(id);
     if ('simular' in s) c.simular = !!s.simular;
     if ('intervaloS' in s) c.intervaloS = num(s.intervaloS, 5, 3600, 15);
-    if ('limiteDia' in s) c.limiteDia = num(s.limiteDia, 0, 1e9, 300000);
     if ('reserva' in s) c.reserva = num(s.reserva, 0, 1e9, 100000);
     if (Array.isArray(s.alvos)) {
       c.alvos = s.alvos.slice(0, 30).map((x, i) => ({
@@ -195,7 +195,7 @@ function criarSniper(ctx) {
         tierMin: TIERS.includes(x.tierMin) ? x.tierMin : '',
         shiny: ['sim', 'nao', 'tanto'].includes(x.shiny) ? x.shiny : 'tanto',
         precoMax: num(x.precoMax, 1, 1e9, 150000),
-        maxDia: num(x.maxDia, 1, 50, 3),
+        maxDia: x.maxDia === '' || x.maxDia == null || !(Number(x.maxDia) > 0) ? 0 : num(x.maxDia, 1, 999, 0), // 0 = sem limite
       })).filter((x) => x.sp);
     }
     salvar(); pushState();

@@ -590,14 +590,14 @@ function linhaAlvo(x, tiers) {
     <td><select data-f="tierMin"><option value="">qualquer</option>${[...tiers].reverse().map((t) => `<option value="${t}"${x.tierMin === t ? ' selected' : ''}>${t} ou melhor</option>`).join('')}</select></td>
     <td><select data-f="shiny">${[['tanto', 'tanto faz'], ['sim', 'só shiny'], ['nao', 'sem shiny']].map(([v, t]) => `<option value="${v}"${x.shiny === v ? ' selected' : ''}>${t}</option>`).join('')}</select></td>
     <td><input data-f="precoMax" type="number" min="1" step="1000" value="${x.precoMax}"></td>
-    <td><input data-f="maxDia" type="number" min="1" max="50" value="${x.maxDia}"></td>
+    <td><input data-f="maxDia" type="number" min="1" max="999" placeholder="sem limite" value="${x.maxDia > 0 ? x.maxDia : ''}"></td>
     <td><button class="icon-btn mini" data-tirar title="Tirar este alvo">✕</button></td></tr>`;
 }
 function lerAlvos() {
   return [...document.querySelectorAll('#sniper tr[data-alvo]')].map((tr) => {
     const v = (f) => tr.querySelector(`[data-f="${f}"]`);
     const a = v('sp').value ? null : snAchar(v('nome').value);
-    return { id: tr.dataset.alvo, on: v('on').checked, sp: v('sp').value || (a ? a[0] : v('nome').value.trim()), nome: a ? a[2] : v('nome').value.trim(), tierMin: v('tierMin').value, shiny: v('shiny').value, precoMax: Number(v('precoMax').value), maxDia: Number(v('maxDia').value) };
+    return { id: tr.dataset.alvo, on: v('on').checked, sp: v('sp').value || (a ? a[0] : v('nome').value.trim()), nome: a ? a[2] : v('nome').value.trim(), tierMin: v('tierMin').value, shiny: v('shiny').value, precoMax: Number(v('precoMax').value), maxDia: v('maxDia').value === '' ? 0 : Number(v('maxDia').value) };
   });
 }
 function renderSniperVivo() {
@@ -605,7 +605,7 @@ function renderSniperVivo() {
   const c = snDe(snConta);
   const b = $('#sn-ligar'); if (b) { b.textContent = c.ligado ? '⏹ Desligar o Sniper desta conta' : '▶ Ligar o Sniper desta conta'; b.classList.toggle('perigo', !!c.ligado); }
   const st = $('#sn-status'); if (st) st.textContent = (c.status || 'desligado') + (c.ligado && c.proximaEm ? ` · próxima olhada em ${Math.max(0, Math.round((c.proximaEm - Date.now()) / 1000))} s` : '');
-  const g = $('#sn-gasto'); if (g) g.textContent = `Hoje: ${fmtGold(c.dia ? c.dia.gasto : 0)} de ${fmtGold(c.limiteDia)} PokeGold${c.simular ? ' · modo simular (não compra)' : ''}`;
+  const g = $('#sn-gasto'); if (g) g.textContent = `Hoje: ${fmtGold(c.dia ? c.dia.gasto : 0)} PokeGold gastos · saldo mínimo ${fmtGold(c.reserva)}${c.simular ? ' · modo simular (não compra)' : ''}`;
   for (const p of document.querySelectorAll('#sn-contas [data-conta]')) { const x = snDe(p.dataset.conta); p.classList.toggle('ligado', !!(x && x.ligado)); }
   const t = $('#sn-todos'); if (t) t.hidden = !state.sniper.algumLigado;
 }
@@ -627,13 +627,12 @@ function renderSniper() {
     </div>
     <div class="card">
       <h2 class="sec">Alvos desta conta</h2>
-      <table class="sn-alvos"><thead><tr><th></th><th>Pokémon</th><th>Tier</th><th>Shiny</th><th>Preço máximo</th><th>Máx. por dia</th><th></th></tr></thead>
+      <table class="sn-alvos"><thead><tr><th></th><th>Pokémon</th><th>Tier</th><th>Shiny</th><th>Preço máximo</th><th title="Opcional: vazio = sem limite">Máx. por dia</th><th></th></tr></thead>
         <tbody>${c.alvos.map((x) => linhaAlvo(x, sn.tiers)).join('') || '<tr class="vazio"><td colspan="7">Nenhum alvo ainda.</td></tr>'}</tbody></table>
       <button class="btn ghost sm" id="sn-novo">+ Alvo</button> <button class="btn sm" id="sn-salvar">Salvar alvos</button>
     </div>
     <div class="card sn-cfg">
       <h2 class="sec">Travas desta conta</h2>
-      <label>Gasto máximo por dia <input id="sn-limite" type="number" min="0" step="10000" value="${c.limiteDia}"> PokeGold</label>
       <label>Nunca deixar o saldo abaixo de <input id="sn-reserva" type="number" min="0" step="10000" value="${c.reserva}"> PokeGold</label>
       <label>Olhar o Mercado a cada <select id="sn-int">${[5, 10, 15, 30, 60].concat([5, 10, 15, 30, 60].includes(c.intervaloS) ? [] : [c.intervaloS]).map((v) => `<option value="${v}"${c.intervaloS === v ? ' selected' : ''}>${v} segundos</option>`).join('')}</select> <small>(com uma pequena variação; com vários alvos, um por vez)</small></label>
     </div>
@@ -649,10 +648,9 @@ function renderSniper() {
   $('#sn-todos').onclick = () => act('deck:sniper:desligarTodos');
   $('#sn-ligar').onclick = () => act('deck:sniper:ligar', snConta, !snDe(snConta).ligado);
   $('#sn-simular').onchange = (e) => salvarC({ simular: e.target.checked });
-  $('#sn-limite').onchange = (e) => salvarC({ limiteDia: Number(e.target.value) });
   $('#sn-reserva').onchange = (e) => salvarC({ reserva: Number(e.target.value) });
   $('#sn-int').onchange = (e) => salvarC({ intervaloS: Number(e.target.value) });
-  $('#sn-novo').onclick = () => { const tb = el.querySelector('.sn-alvos tbody'); tb.querySelector('.vazio')?.remove(); tb.insertAdjacentHTML('beforeend', linhaAlvo({ id: 't' + Date.now(), on: true, sp: '', tierMin: '', shiny: 'tanto', precoMax: 150000, maxDia: 3 }, sn.tiers)); snMontarSeletor(tb.lastElementChild.querySelector('.sn-pick')); tb.lastElementChild.querySelector('[data-f=nome]').focus(); };
+  $('#sn-novo').onclick = () => { const tb = el.querySelector('.sn-alvos tbody'); tb.querySelector('.vazio')?.remove(); tb.insertAdjacentHTML('beforeend', linhaAlvo({ id: 't' + Date.now(), on: true, sp: '', tierMin: '', shiny: 'tanto', precoMax: 150000, maxDia: 0 }, sn.tiers)); snMontarSeletor(tb.lastElementChild.querySelector('.sn-pick')); tb.lastElementChild.querySelector('[data-f=nome]').focus(); };
   el.querySelector('.sn-alvos').addEventListener('click', (e) => { if (e.target.closest('[data-tirar]')) e.target.closest('tr').remove(); });
   $('#sn-salvar').onclick = async () => { await salvarC({ alvos: lerAlvos() }); toast('Alvos salvos.'); renderSniper(); };
   $('#sn-limpar').onclick = () => act('deck:sniper:limpar');
