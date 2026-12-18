@@ -552,8 +552,14 @@ let snEsp = { lista: [], noMercado: [] }, snEspEm = 0;
 const snNorm = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const snImg = (sp) => `https://pokehunt.com.br/assets/pokemon/gba/front/${encodeURIComponent(sp)}.png`;
 async function carregarEspecies() { try { snEsp = await window.deck.invoke('deck:sniper:especies'); } catch {} }
-function snAchar(texto) { const n = snNorm(texto); return n ? snEsp.lista.find(([id, , nome]) => snNorm(nome) === n || snNorm(id) === n) : null; }
+// "✱ Qualquer pokémon": vale qualquer espécie que bata com o tier, o shiny e o preço do alvo.
+const SN_QUALQUER = ['*', 0, 'Qualquer pokémon'];
+function snAchar(texto) { const n = snNorm(texto); if (texto === '*' || (n && n === snNorm(SN_QUALQUER[2]))) return SN_QUALQUER; return n ? snEsp.lista.find(([id, , nome]) => snNorm(nome) === n || snNorm(id) === n) : null; }
 function snFiltrar(q) {
+  const n = snNorm(q);
+  return (!n || snNorm(SN_QUALQUER[2]).includes(n) ? [SN_QUALQUER] : []).concat(snFiltrar1(q)).slice(0, 40);
+}
+function snFiltrar1(q) {
   const n = snNorm(q), noM = new Set(snEsp.noMercado);
   const r = snEsp.lista.filter(([id, dex, nome]) => !n || snNorm(nome).includes(n) || snNorm(id).includes(n) || String(dex) === n);
   const peso = ([id, dex, nome]) => (noM.has(id) ? 0 : 2) + (n && snNorm(nome).startsWith(n) ? 0 : 1);
@@ -562,11 +568,11 @@ function snFiltrar(q) {
 function snMontarSeletor(box) {
   const inp = box.querySelector('[data-f="nome"]'), sp = box.querySelector('[data-f="sp"]'), img = box.querySelector('img'), lst = box.querySelector('.sn-pick-lista');
   let marcado = 0;
-  const escolher = ([id, , nome]) => { sp.value = id; inp.value = nome; img.src = snImg(id); img.hidden = false; lst.hidden = true; };
+  const escolher = ([id, , nome]) => { sp.value = id; inp.value = nome; img.hidden = id === '*'; if (id !== '*') img.src = snImg(id); lst.hidden = true; };
   const desenhar = () => {
     const noM = new Set(snEsp.noMercado), r = snFiltrar(sp.value && snAchar(inp.value) ? '' : inp.value);
     marcado = Math.min(marcado, Math.max(0, r.length - 1));
-    lst.innerHTML = r.map(([id, dex, nome], i) => `<div class="sn-op${i === marcado ? ' on' : ''}" data-i="${i}"><img src="${snImg(id)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'"><b>${esc(nome)}</b><small>#${dex}</small>${noM.has(id) ? '<span class="sn-chip">no Mercado</span>' : ''}</div>`).join('') || '<div class="sn-op vazio">Nenhum pokémon com esse nome.</div>';
+    lst.innerHTML = r.map(([id, dex, nome], i) => `<div class="sn-op${i === marcado ? ' on' : ''}" data-i="${i}">${id === '*' ? '<span class="sn-qualq">✱</span>' : `<img src="${snImg(id)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">`}<b>${esc(nome)}</b><small>${id === '*' ? 'todas as espécies, só pelo tier' : '#' + dex}</small>${noM.has(id) ? '<span class="sn-chip">no Mercado</span>' : ''}</div>`).join('') || '<div class="sn-op vazio">Nenhum pokémon com esse nome.</div>';
     lst.hidden = false; lst._r = r;
     const on = lst.querySelector('.sn-op.on'); if (on) on.scrollIntoView({ block: 'nearest' });
   };
@@ -586,7 +592,7 @@ function linhaAlvo(x, tiers) {
   const sp = a ? a[0] : (x.sp || ''), nome = a ? a[2] : (x.nome || x.sp || '');
   return `<tr data-alvo="${esc(x.id)}">
     <td><label class="switch"><input type="checkbox" data-f="on"${x.on ? ' checked' : ''}><span></span></label></td>
-    <td><div class="sn-pick"><img alt=""${sp ? ` src="${snImg(sp)}"` : ' hidden'} onerror="this.hidden=true"><input data-f="nome" value="${esc(nome)}" placeholder="procure o pokémon" maxlength="40" autocomplete="off" spellcheck="false"><input type="hidden" data-f="sp" value="${esc(sp)}"><div class="sn-pick-lista" hidden></div></div></td>
+    <td><div class="sn-pick"><img alt=""${sp && sp !== '*' ? ` src="${snImg(sp)}"` : ' hidden'} onerror="this.hidden=true"><input data-f="nome" value="${esc(nome)}" placeholder="procure o pokémon" maxlength="40" autocomplete="off" spellcheck="false"><input type="hidden" data-f="sp" value="${esc(sp)}"><div class="sn-pick-lista" hidden></div></div></td>
     <td><select data-f="tierMin"><option value="">qualquer</option>${[...tiers].reverse().map((t) => `<option value="${t}"${x.tierMin === t ? ' selected' : ''}>${t} ou melhor</option>`).join('')}</select></td>
     <td><select data-f="shiny">${[['tanto', 'tanto faz'], ['sim', 'só shiny'], ['nao', 'sem shiny']].map(([v, t]) => `<option value="${v}"${x.shiny === v ? ' selected' : ''}>${t}</option>`).join('')}</select></td>
     <td><input data-f="precoMax" type="number" min="1" step="1000" value="${x.precoMax}"></td>

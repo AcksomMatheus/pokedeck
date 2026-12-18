@@ -234,3 +234,4 @@ body.com-upd #pages { top: 44px; }
 .sn-op.vazio { color: var(--muted); cursor: default; }
 .sn-chip { margin-left: auto; font-size: 11px; padding: 1px 7px; border-radius: 9px; background: color-mix(in srgb, var(--ok) 25%, transparent); color: var(--ok); }
 .sn-alvos { overflow: visible; }
+.sn-qualq { width: 36px; text-align: center; font-size: 22px; color: var(--accent); }

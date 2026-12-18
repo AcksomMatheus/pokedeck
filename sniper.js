@@ -107,14 +107,16 @@ function criarSniper(ctx) {
       if (res) verNoMercado(res);
       if (!res || res.erro) { mudar(id, `não deu pra ler o Mercado: ${(res && res.erro) || 'sem resposta'}`); return; }
       const saldo = Number(res.saldo);
-      const bons = (res.rows || []).filter((x) => !x.mine && normSp(x.sp) === normSp(alvo.sp)
+      const qualquer = alvo.sp === '*';
+      const bons = (res.rows || []).filter((x) => !x.mine && (qualquer || normSp(x.sp) === normSp(alvo.sp))
         && (alvo.shiny === 'tanto' || (alvo.shiny === 'sim') === !!x.shiny)
         && tierOk(x.tier, alvo.tierMin) && Number(x.price) > 0 && Number(x.price) <= alvo.precoMax && !jaVisto(x.id))
         .sort((p, q) => p.price - q.price);
       if (!bons.length) { mudar(id, `nada de ${alvo.nome || alvo.sp} até ${nf(alvo.precoMax)}`); return; }
       const x = bons[0];
       const feitas = c.dia.porAlvo[alvo.id] || 0;
-      const desc = `${alvo.nome || x.sp}${x.shiny ? ' ✦' : ''} tier ${x.tier || '?'}${x.lv ? ` Nv ${x.lv}` : ''} por ${nf(x.price)}`;
+      const nomeSp = qualquer ? ((especies.lista.find((e) => e[0] === x.sp) || [])[2] || x.sp) : (alvo.nome || x.sp);
+      const desc = `${nomeSp}${x.shiny ? ' ✦' : ''} tier ${x.tier || '?'}${x.lv ? ` Nv ${x.lv}` : ''} por ${nf(x.price)}`;
       const motivoNao = alvo.maxDia > 0 && feitas >= alvo.maxDia ? `já comprou ${feitas} hoje (o máximo que você pôs nesse alvo)`
         : !Number.isFinite(saldo) ? 'não consegui ler o saldo'
         : saldo - x.price < c.reserva ? `o saldo ficaria abaixo da reserva (${nf(c.reserva)})` : null;
@@ -129,7 +131,7 @@ function criarSniper(ctx) {
       comprando = true;
       try {
         mudar(id, `comprando ${desc}...`);
-        const cp = await pedir(wc, 'sniper:comprar', { id: x.id, sp: x.sp, tier: x.tier, shiny: !!x.shiny, price: x.price, modo: res.modo, soShiny: alvo.shiny === 'sim', reserva: c.reserva }, 150000);
+        const cp = await pedir(wc, 'sniper:comprar', { id: x.id, sp: x.sp, tier: x.tier, shiny: !!x.shiny, price: x.price, modo: res.modo, soShiny: alvo.shiny === 'sim', alvoSp: alvo.sp, reserva: c.reserva }, 150000);
         if (cp && cp.ok) {
           c.dia.gasto += x.price; c.dia.porAlvo[alvo.id] = feitas + 1;
           const tempo = Date.now() - vistoEm;

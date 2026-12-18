@@ -530,7 +530,7 @@ const { ipcRenderer, webFrame } = require('electron');
         if (p.op === 'pronto') { await achar(); return responder({ n: p.n, ok: !!(inst && tierFn), erro }); }
         if (!inst || !tierFn || !inst.connected) return responder({ n: p.n, repetir: true, erro: !inst ? (erro || 'ainda ligando') : !inst.connected ? 'a conexão do jogo caiu' : erro });
         if (p.op === 'listar') {
-          const r = await listar({ sp: p.sp, shiny: !!p.shiny, sort: 'price', page: 0 });
+          const r = await listar({ sp: p.sp, shiny: !!p.shiny, sort: p.sort === 'new' ? 'new' : 'price', page: 0 });
           if (r.erro) return responder({ n: p.n, erro: r.erro, repetir: true });
           return responder({ n: p.n, rows: r.ev.rows.filter((x) => !x.good).map(linha), tentativas: r.tentativas });
         }
@@ -544,6 +544,9 @@ const { ipcRenderer, webFrame } = require('electron');
     });
   }
   let snGanchoPosto = false, snSeq = 0, snUltima = null;
+  // Alvo "✱ Qualquer pokémon" (sp "*"): a mesma consulta que a vitrine do Mercado faz ao abrir, sem espécie e com
+  // os anúncios mais novos primeiro ({sp:"", shiny:false, sort:"new", page:0}). Uma consulta só pra todas as espécies.
+  const snConsulta = (sp, soShiny) => (sp === '*' ? { sp: '', shiny: false, sort: 'new' } : { sp, shiny: !!soShiny });
   function snFundo(op, d, ms = 15000) {
     if (!snGanchoPosto) { snGanchoPosto = true; webFrame.executeJavaScript('(' + snGancho.toString() + ')()').catch(() => { snGanchoPosto = false; }); }
     return new Promise((ok) => {
@@ -565,9 +568,9 @@ const { ipcRenderer, webFrame } = require('electron');
       if (snMercadoNaTela()) return snResponder(q.n, { erro: 'o Mercado está aberto na tela: olho na próxima' });
       const falta = await snFundoPronto();
       if (!falta) {
-        const r = await snFundo('listar', { sp: q.sp, shiny: q.shiny === 'sim' }, 40000);
+        const r = await snFundo('listar', snConsulta(q.sp, q.shiny === 'sim'), 40000);
         if (r.erro) return snResponder(q.n, { erro: r.erro });
-        snUltima = { sp: sn.norm(q.sp), em: Date.now(), rows: r.rows };
+        snUltima = { em: Date.now(), rows: r.rows };
         return snResponder(q.n, { rows: r.rows.filter((x) => x.cur === ''), saldo: sn.saldo(), modo: 'fundo' });
       }
       if (!q.telaOk) return snResponder(q.n, { erro: 'não consegui ler o Mercado por trás (' + falta + ')' });
@@ -603,9 +606,9 @@ const { ipcRenderer, webFrame } = require('electron');
         // Lista com menos de 3 s: compra direto (o pedido de compra leva o preço, e o jogo recusa se mudou).
         // Mais velha que isso: pede a lista de novo e confere. Sem conferência não compra.
         let r, conferiu = false;
-        if (snUltima && snUltima.sp === sn.norm(q.sp) && Date.now() - snUltima.em < 3000) r = { rows: snUltima.rows };
+        if (snUltima && Date.now() - snUltima.em < 3000 && snUltima.rows.some((l) => l.id === Number(q.id))) r = { rows: snUltima.rows };
         else {
-          r = await snFundo('listar', { sp: q.sp, shiny: !!q.soShiny }, 40000); conferiu = true;
+          r = await snFundo('listar', snConsulta(q.alvoSp || q.sp, q.soShiny), 40000); conferiu = true;
           if (r.erro) return snResponder(q.n, { ok: false, repetir: true, motivo: 'não deu pra conferir o anúncio antes de comprar: ' + r.erro });
         }
         snUltima = null;
@@ -620,7 +623,7 @@ const { ipcRenderer, webFrame } = require('electron');
         const c = await snFundo('comprar', { id: x.id, price: x.price });
         const depois = await sn.ate(() => { const v = sn.saldo(); return Number.isFinite(v) && antes - v >= x.price * 0.99 ? v : 0; }, 8000, 150);
         if (depois) return snResponder(q.n, { ok: true, saldo: depois, conferiu });
-        const de = await snFundo('listar', { sp: q.sp, shiny: !!q.soShiny }, 40000);
+        const de = await snFundo('listar', snConsulta(q.alvoSp || q.sp, q.soShiny), 40000);
         const aindaLa = !de.erro && (de.rows || []).some((l) => l.id === x.id);
         const evs = await snFundo('eventos', { desde: c && c.desde });
         const ev = ((evs && evs.eventos) || []).map((e) => e.kind).filter(Boolean).join(', ');
